@@ -32,6 +32,7 @@ class Start(CliTest):
         self.assertEqual(p["argv"][:5], ["claude", "-n", "sp-api", "--model", "sonnet"])
         self.assertIn("read %s/streams/sp-api.md and %s/knowledge/_root.md first" % (self.inst, self.inst), p["argv"][5])
         self.assertEqual(p["env"]["WORKHUB_STREAM"], "sp-api")
+        self.assertEqual(p["env"]["WORKHUB_HOME"], self.inst)
         p = wh.start_plan(self.inst, self.cfg, "sp-docs")
         self.assertEqual((p["cwd"], p["worktree"]), (self.inst, None))
         p = wh.start_plan(self.inst, self.cfg, "sp-lead")

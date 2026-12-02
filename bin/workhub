@@ -692,7 +692,7 @@ def first_prompt(instance, row):
 
 def start_plan(instance, cfg, target, resume=False):
     """What `start` would run: {name, cwd, argv, env, worktree (path to create or None), style}."""
-    env = {"CLAUDE_CODE_DISABLE_TERMINAL_TITLE": "1"}
+    env = {"CLAUDE_CODE_DISABLE_TERMINAL_TITLE": "1", "WORKHUB_HOME": instance}
     if target == "hub":
         model = cfg["sessions"]["default_model"]
         argv = ["claude", "--resume", "hub", "--model", model] if resume else ["claude", "-n", "hub", "--model", model]
