@@ -113,6 +113,15 @@ class Styles(unittest.TestCase):
         self.assertNotIn("Badge Text", profiles["Stream home-renovation"])
         self.assertAlmostEqual(profiles["Stream home-renovation"]["Tab Color"]["Red Component"], 0xcb / 255)
         self.assertEqual(wh.profile_name("other", cfg["styles"]["initiatives"]), "Stream default")
+        self.assertNotIn("Normal Font", profiles["Hub"])
+        self.assertNotIn("Background Color", profiles["Stream default"])
+        self.assertIn("Background Color", profiles["Stream home-renovation"])
+        styles = cfg["styles"]["initiatives"]
+        self.assertEqual(wh.badge_for("other", styles), "stream")
+        self.assertEqual(wh.badge_for("hub", {}), "")
+        self.assertEqual(wh.badge_for("hub", styles), "HUB")
+        font = wh._merge(cfg, {"styles": {"font": "Menlo"}})
+        self.assertEqual(wh.build_profiles(font)["Profiles"][0]["Normal Font"], "Menlo 12")
         bad = wh._merge(wh.DEFAULTS, {"styles": {"initiatives": {"x": {"theme": "neon"}}}})
         with self.assertRaises(wh.WorkhubError):
             wh.build_profiles(bad)

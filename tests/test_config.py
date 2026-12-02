@@ -36,8 +36,7 @@ class Config(unittest.TestCase):
         self.assertEqual(wh.unknown_keys(raw), [])
         self.assertEqual(cfg["user"]["name"], "Alex")
         expected = wh._merge(wh.DEFAULTS, {"user": {"name": "Alex"},
-                                           "styles": {"initiatives": {"hub": {"theme": "light", "tab": "#268bd2",
-                                                                              "badge": "HUB"}}}})
+                                           "styles": {"initiatives": {"hub": {"tab": "#268bd2", "badge": "HUB"}}}})
         self.assertEqual(cfg, expected)
 
     def test_defaults_and_unknown(self):

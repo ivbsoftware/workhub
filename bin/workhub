@@ -50,7 +50,7 @@ DEFAULTS = {
         "cost_tiers": [],
         "spend_source": "manual",
     },
-    "styles": {"font": "Monaco", "font_size": 14, "initiatives": {}},
+    "styles": {"font": "", "font_size": 0, "initiatives": {}},
 }
 
 # Maps whose keys are user-defined; their entries are not checked against DEFAULTS.
@@ -752,8 +752,7 @@ def apply_terminal(cfg, plan):
         styles = cfg["styles"]["initiatives"]
         key = plan["style"]
         _osc("1337;SetProfile=%s" % profile_name(key, styles))
-        badge = (styles.get(key) or {}).get("badge", "")
-        if badge == "stream":
+        if badge_for(key, styles) == "stream":
             _osc("1337;SetBadgeFormat=%s" % base64.b64encode(plan["name"].encode()).decode())
     sys.stdout.flush()
 
@@ -898,6 +897,11 @@ THEMES = {  # background, foreground
 }
 
 
+def badge_for(key, styles):
+    """Configured badge; unconfigured streams show their name, the hub none."""
+    return (styles.get(key) or {}).get("badge", "" if key == "hub" else "stream")
+
+
 def profile_name(key, styles):
     if key == "hub":
         return "Hub"
@@ -914,19 +918,22 @@ def _color(hexstr):
 
 def build_profiles(cfg):
     st = cfg["styles"]
-    font = "%s %s" % (st["font"], st["font_size"])
+    font = "%s %s" % (st["font"], st["font_size"] or 12) if st["font"] else None
     entries = [("hub", st["initiatives"].get("hub") or {})]
     entries += [(k, v or {}) for k, v in st["initiatives"].items() if k != "hub"]
     entries.append(("default", {}))
     profiles = []
     for key, s in entries:
         name = profile_name(key, st["initiatives"]) if key != "default" else "Stream default"
-        theme = s.get("theme", "light")
-        if theme not in THEMES:
-            raise WorkhubError("styles: unknown theme %r (known: %s)" % (theme, ", ".join(THEMES)))
-        bg, fg = THEMES[theme]
-        p = {"Name": name, "Guid": "workhub-" + re.sub(r"[^a-z0-9]+", "-", name.lower()),
-             "Normal Font": font, "Background Color": _color(bg), "Foreground Color": _color(fg)}
+        # Unset font/theme: iTerm2 inherits them from the default profile.
+        p = {"Name": name, "Guid": "workhub-" + re.sub(r"[^a-z0-9]+", "-", name.lower())}
+        if font:
+            p["Normal Font"] = font
+        theme = s.get("theme")
+        if theme:
+            if theme not in THEMES:
+                raise WorkhubError("styles: unknown theme %r (known: %s)" % (theme, ", ".join(THEMES)))
+            p["Background Color"], p["Foreground Color"] = (_color(c) for c in THEMES[theme])
         if s.get("tab"):
             p["Tab Color"] = _color(s["tab"])
             p["Use Tab Color"] = True
@@ -944,8 +951,10 @@ def cmd_styles(args):
     cfg, _ = load_config(find_instance())
     data = build_profiles(cfg)
     for p in data["Profiles"]:
-        print("  %-24s font %s%s%s" % (p["Name"], p["Normal Font"], ", tab color" if "Tab Color" in p else "",
-                                        ", badge %s" % p["Badge Text"] if "Badge Text" in p else ""))
+        print("  %-24s font %s%s%s%s" % (p["Name"], p.get("Normal Font", "inherited"),
+                                          ", colors" if "Background Color" in p else "",
+                                          ", tab color" if "Tab Color" in p else "",
+                                          ", badge %s" % p["Badge Text"] if "Badge Text" in p else ""))
     if not args.apply:
         print("Preview only. Write to %s with: workhub styles --apply" % ITERM_PROFILES)
         return

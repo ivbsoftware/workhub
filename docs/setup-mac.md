@@ -36,7 +36,7 @@ Then in iTerm2:
 2. Run `workhub styles --apply` once (plain `workhub styles` only previews). It writes `~/Library/Application Support/iTerm2/DynamicProfiles/workhub.json`; iTerm2 loads it automatically (profiles "Hub", "Stream <initiative>", "Stream default").
 3. Optional: set "Hub" as the default profile (Settings → Profiles → select → Other Actions → Set as Default).
 
-Customize colors in the instance config `styles:` block (theme, tab color, badge per initiative), then rerun `workhub styles --apply`. Until then `workhub start` only sets the tab title. Example themes: `light`, `solarized-light`, `solarized-dark`, `light-green`. Badge `stream` = show the stream name; any other text = fixed badge; empty = none.
+Customize colors in the instance config `styles:` block (theme, tab color, badge per initiative), then rerun `workhub styles --apply`. Until then `workhub start` only sets the tab title. Themes: `light`, `dark`, `solarized-light`, `solarized-dark`, `light-green`; no theme = keep your default profile's colors. Font empty = keep your default profile's font. Badge `stream` = show the stream name (default for streams); any other text = fixed badge; `""` = none.
 
 Always open sessions with `workhub start <stream>` (or `workhub start hub`) in a new tab (Cmd+T), never from inside Claude. `start` applies the profile, names the tab, sets `WORKHUB_STREAM`, and sets `CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1` so Claude doesn't overwrite the tab name.
 

@@ -186,10 +186,10 @@ report:
   cost_tiers: []                 # e.g. [{name: "T1", max: 200}, {name: "T2", max: 800}]
   spend_source: manual           # manual snapshots appended to worklog
 styles:                          # optional, iTerm only
-  font: "Monaco"
-  font_size: 14
-  initiatives:
-    hub: {theme: light, tab: "#268bd2", badge: "HUB"}
+  font: ""                       # empty = inherit from the default iTerm2 profile
+  font_size: 0                   # 0 = 12 when font is set
+  initiatives:                   # theme unset = inherit colors; badge default: stream name (hub: none)
+    hub: {tab: "#268bd2", badge: "HUB"}
     home-renovation: {theme: solarized-light, tab: "#cb4b16", badge: stream}
 ```
 
@@ -360,7 +360,7 @@ General: Python 3.9+, stdlib only. Resolves instance (section 2). `workhub <sub>
 - **`wt-clean`**: for each worktree under the root: branch, dirty flag, PR state. Removable = clean and (PR merged or detached with no branch). Ask y/N per removable one (only in an interactive terminal outside Claude; otherwise list them as removable); `git worktree remove`, then `git branch -d` (keep and explain if not fully merged, e.g. squash merges). Others listed as `keep`.
 - **`check`**: deterministic health check; prints FAIL/WARN/INFO sorted, summary, exit 1 on any FAIL. Checks: registry row without stream file (FAIL); stream file without row (FAIL); archived without archive file (WARN); initiative not in initiatives.md (FAIL); code repo missing (FAIL); missing Status/invalid Updated (WARN); stale active streams (WARN); initiative without lead (WARN); orphan or dirty worktrees, merged branches still checked out (WARN/INFO); worklog lines that won't parse (FAIL); unmapped usage (WARN, if value module enabled); instance uncommitted or unpushed (WARN); last wrap-up > 3 days (WARN); improvements open > 14 days (WARN); skills missing from README cheat sheet and vice versa (WARN); config unknown keys (WARN); scrub hook not installed while upstream enabled (INFO).
 - **`help [--all]`**: print the README cheat sheet filtered by role. Role detection: `WORKHUB_STREAM` env, else cwd (instance root = hub, under worktree root = stream from path), else terminal. Lines are tagged `[terminal]`, `[hub]`, `[lead]`, `[stream]`. Non-terminal roles also list the terminal lines. Stream/lead roles also print "Not here (hub only): ...". Usable in a session as `! workhub help` (no tokens).
-- **`styles [--apply]`**: iTerm only (macOS). Build dynamic profiles per initiative from `styles` config (theme, tab color, badge, font): "Hub", "Stream <initiative>", "Stream default". Without `--apply` preview only; `--apply` writes `~/Library/Application Support/iTerm2/DynamicProfiles/workhub.json`. Themes: light, dark, solarized-light, solarized-dark, light-green. `start` switches the tab profile via escape codes; badge `stream` is set per tab by `start`, other badge text lives in the profile. No-op with a message elsewhere.
+- **`styles [--apply]`**: iTerm only (macOS). Build dynamic profiles per initiative from `styles` config (theme, tab color, badge, font): "Hub", "Stream <initiative>", "Stream default". Profiles set only what is configured (font, theme colors, tab color, fixed badge); everything else is inherited from the default iTerm2 profile. Without `--apply` preview only; `--apply` writes `~/Library/Application Support/iTerm2/DynamicProfiles/workhub.json`. Themes: light, dark, solarized-light, solarized-dark, light-green. `start` switches the tab profile via escape codes; badge `stream` (the default for streams without a `badge` key) is set per tab by `start`, other badge text lives in the profile, `""` = none. No-op with a message elsewhere.
 - **Terminal mode** (`sessions.terminal`): `auto` = iTerm features only when `TERM_PROGRAM=iTerm.app` on macOS and the profiles file exists (so off until `styles --apply`); `none` = tab title escape codes only.
 - **`scrub [path...] [--staged]`**: case-insensitive whole-word and substring match of core + instance `scrub-words.txt` (one term or regex per line, `#` comments) against files or staged diff; print file:line:term; exit 1 on hits. Used by the pre-commit hook and `/workhub:upstream`.
 
