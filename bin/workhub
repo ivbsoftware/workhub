@@ -2,9 +2,11 @@
 """workhub CLI: hub and stream sessions over a Markdown + git instance. Python 3.9+, stdlib only."""
 
 import argparse
+import base64
 import copy
 import datetime
 import filecmp
+import json
 import os
 import re
 import shutil
@@ -363,6 +365,10 @@ def wt_root(cfg):
     return os.path.abspath(os.path.expanduser(os.environ.get("WORKHUB_WT") or cfg["paths"]["worktrees"]))
 
 
+def is_worktree(path):
+    return os.path.exists(os.path.join(path, ".git"))
+
+
 def worktree_path(cfg, row):
     repo = os.path.expanduser(row["repo"]).rstrip("/")
     return os.path.join(wt_root(cfg), os.path.basename(repo), row["stream"])
@@ -379,7 +385,7 @@ def _run(args, cwd=None, timeout=15):
 def code_info(cfg, row):
     """Return (worktree path, one-line branch/PR summary)."""
     wt = worktree_path(cfg, row)
-    if not os.path.isdir(wt):
+    if not is_worktree(wt):
         return wt, "worktree: not created"
     branch = _run(["git", "-C", wt, "symbolic-ref", "--short", "-q", "HEAD"])
     if not branch:
@@ -506,8 +512,8 @@ def status_one(instance, cfg, name):
     out = [info["text"].rstrip()]
     if row["kind"] == "code":
         wt, line = code_info(cfg, row)
-        out.append("\nWorktree: %s (%s)" % (wt, "exists" if os.path.isdir(wt) else "not created"))
-        if os.path.isdir(wt):
+        out.append("\nWorktree: %s (%s)" % (wt, "exists" if is_worktree(wt) else "not created"))
+        if is_worktree(wt):
             out.append(line)
     if row["kind"] == "lead":
         running = {s["name"]: s for s in running_sessions() if s["name"]}
@@ -596,7 +602,7 @@ def cmd_archive(args):
     else:
         notes.append("warning: stream file missing: %s" % src)
     registry_write(inst, rows)
-    if row["kind"] == "code" and os.path.isdir(worktree_path(cfg, row)):
+    if row["kind"] == "code" and is_worktree(worktree_path(cfg, row)):
         notes.append("worktree remains: %s (clean up with: workhub wt-clean)" % worktree_path(cfg, row))
     rel = "streams/%s.md" % row["stream"]
     notes.append("git: " + commit_instance(inst, cfg, ["REGISTRY.md", rel, "streams/archive/" + row["stream"] + ".md"],
@@ -664,6 +670,287 @@ def cmd_help(args):
         out.append("Not here (hub only): " + ", ".join(hub_only))
     out.append("All roles: workhub help --all")
     print("\n".join(out))
+
+
+# ---------- start ----------
+
+def knowledge_files(instance, initiative):
+    paths = [os.path.join(instance, "knowledge", n) for n in ("_root.md", initiative + ".md")]
+    return [p for p in paths if os.path.isfile(p)]
+
+
+def first_prompt(instance, row):
+    know = knowledge_files(instance, row["initiative"])
+    if row["kind"] == "lead":
+        return ("stream: %s - you are the lead of %s: follow Lead sessions in rules; run workhub status %s, "
+                "read %s, show cross-stream status and next steps"
+                % (row["stream"], row["initiative"], row["stream"], " and ".join(know) or "knowledge (none yet)"))
+    files = [os.path.join(instance, "streams", row["stream"] + ".md")] + know
+    return "stream: %s - read %s first, then summarize status and next step" % (
+        row["stream"], ", ".join(files[:-1]) + " and " + files[-1] if len(files) > 1 else files[0])
+
+
+def start_plan(instance, cfg, target, resume=False):
+    """What `start` would run: {name, cwd, argv, env, worktree (path to create or None), style}."""
+    env = {"CLAUDE_CODE_DISABLE_TERMINAL_TITLE": "1"}
+    if target == "hub":
+        model = cfg["sessions"]["default_model"]
+        argv = ["claude", "--resume", "hub", "--model", model] if resume else ["claude", "-n", "hub", "--model", model]
+        return {"name": "hub", "cwd": instance, "argv": argv, "env": env, "worktree": None, "style": "hub"}
+    row = registry_get(instance, target)
+    if row["state"] == "archived":
+        raise WorkhubError("%s is archived" % target)
+    worktree = None
+    cwd = instance
+    if row["kind"] == "code":
+        cwd = worktree_path(cfg, row)
+        worktree = None if is_worktree(cwd) else cwd
+    env["WORKHUB_STREAM"] = row["stream"]
+    if resume:
+        argv = ["claude", "--resume", row["stream"], "--model", row["model"]]
+    else:
+        argv = ["claude", "-n", row["stream"], "--model", row["model"], first_prompt(instance, row)]
+    return {"name": row["stream"], "cwd": cwd, "argv": argv, "env": env, "worktree": worktree,
+            "style": row["initiative"], "repo": os.path.expanduser(row["repo"])}
+
+
+def create_worktree(repo, path):
+    """Create a detached worktree at fresh origin/HEAD (local HEAD if there is no origin)."""
+    notes = []
+    if _run(["git", "-C", repo, "remote", "get-url", "origin"]) is not None:
+        if _run(["git", "-C", repo, "fetch", "-q", "origin"], timeout=120) is None:
+            notes.append("warning: fetch failed; using last fetched origin/HEAD")
+        if _run(["git", "-C", repo, "rev-parse", "--verify", "-q", "origin/HEAD"]) is None:
+            _run(["git", "-C", repo, "remote", "set-head", "origin", "--auto"], timeout=60)
+    ref = "origin/HEAD" if _run(["git", "-C", repo, "rev-parse", "--verify", "-q", "origin/HEAD"]) else "HEAD"
+    if ref == "HEAD":
+        notes.append("note: no origin/HEAD; worktree starts at the repo's local HEAD")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    r = subprocess.run(["git", "-C", repo, "worktree", "add", "-q", "--detach", path, ref],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        raise WorkhubError("worktree add failed: %s" % r.stderr.strip())
+    return notes
+
+
+def terminal_mode(cfg):
+    mode = cfg["sessions"]["terminal"]
+    if mode == "auto":
+        return "iterm" if sys.platform == "darwin" and os.environ.get("TERM_PROGRAM") == "iTerm.app" else "none"
+    return mode
+
+
+def _osc(code):
+    sys.stdout.write("\033]%s\007" % code)
+
+
+def apply_terminal(cfg, plan):
+    """Tab title always; iTerm profile and badge when styles are installed."""
+    _osc("1;%s" % plan["name"])
+    _osc("2;%s" % plan["name"])
+    if terminal_mode(cfg) == "iterm" and os.path.isfile(ITERM_PROFILES):
+        styles = cfg["styles"]["initiatives"]
+        key = plan["style"]
+        _osc("1337;SetProfile=%s" % profile_name(key, styles))
+        badge = (styles.get(key) or {}).get("badge", "")
+        if badge == "stream":
+            _osc("1337;SetBadgeFormat=%s" % base64.b64encode(plan["name"].encode()).decode())
+    sys.stdout.flush()
+
+
+def focus_iterm_tty(tty):
+    script = '''tell application "iTerm2"
+  repeat with w in windows
+    repeat with t in tabs of w
+      repeat with s in sessions of t
+        if tty of s is "/dev/%s" then
+          select w
+          select t
+          select s
+          activate
+          return "ok"
+        end if
+      end repeat
+    end repeat
+  end repeat
+end tell''' % tty
+    return _run(["osascript", "-e", script]) == "ok"
+
+
+def cmd_start(args):
+    inst = find_instance()
+    cfg, _ = load_config(inst)
+    plan = start_plan(inst, cfg, args.target, args.resume)
+    if os.environ.get("CLAUDECODE") == "1" or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise WorkhubError("not from inside a Claude session; in a new terminal tab run: workhub start %s%s"
+                           % ("-r " if args.resume else "", args.target))
+    sess = next((s for s in running_sessions() if s["name"] == plan["name"]), None)
+    if sess:
+        if terminal_mode(cfg) == "iterm" and focus_iterm_tty(sess["tty"]):
+            print("%s is already running; switched to its tab (%s)." % (plan["name"], sess["tty"]))
+        else:
+            print("%s is already running on %s." % (plan["name"], sess["tty"]))
+        return
+    if plan["worktree"]:
+        for n in create_worktree(plan["repo"], plan["worktree"]):
+            print(n)
+        print("created worktree %s" % plan["worktree"])
+    if plan["name"] == "hub":
+        os.chdir(inst)
+        cmd_help(argparse.Namespace(all=False))
+    apply_terminal(cfg, plan)
+    os.chdir(plan["cwd"])
+    env = dict(os.environ, **plan["env"])
+    if plan["name"] == "hub":
+        env.pop("WORKHUB_STREAM", None)
+    try:
+        os.execvpe(plan["argv"][0], plan["argv"], env)
+    except OSError as e:
+        raise WorkhubError("could not run claude: %s" % e)
+
+
+# ---------- wt-clean ----------
+
+def pr_state(wt, branch):
+    """PR state for branch (MERGED, OPEN, CLOSED), 'none', or None when gh is unavailable."""
+    if not shutil.which("gh"):
+        return None
+    out = _run(["gh", "pr", "view", branch, "--json", "state", "-q", ".state"], cwd=wt)
+    return out or "none"
+
+
+def list_worktrees(root):
+    """Worktrees at <root>/<repo>/<name>: [{path, main, branch, dirty}]."""
+    found = []
+    for repo in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+        rdir = os.path.join(root, repo)
+        for name in sorted(os.listdir(rdir)) if os.path.isdir(rdir) else []:
+            path = os.path.join(rdir, name)
+            if not os.path.isfile(os.path.join(path, ".git")):
+                continue
+            common = _run(["git", "-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir"])
+            branch = _run(["git", "-C", path, "symbolic-ref", "--short", "-q", "HEAD"])
+            dirty = _run(["git", "-C", path, "status", "--porcelain"])
+            found.append({"path": path, "main": os.path.dirname(common) if common else None,
+                          "branch": branch, "dirty": dirty is None or dirty != ""})
+    return found
+
+
+def classify_worktree(wt):
+    """Return (removable, reason)."""
+    if wt["dirty"]:
+        return False, "uncommitted changes"
+    if not wt["branch"]:
+        return True, "clean, detached"
+    state = pr_state(wt["path"], wt["branch"])
+    if state == "MERGED":
+        return True, "clean, PR merged"
+    return False, "PR %s" % (state.lower() if state else "unknown (gh not available)")
+
+
+def cmd_wt_clean(args):
+    inst = find_instance()
+    cfg, _ = load_config(inst)
+    root = wt_root(cfg)
+    wts = list_worktrees(root)
+    if not wts:
+        print("No worktrees under %s." % root)
+        return
+    interactive = sys.stdin.isatty() and os.environ.get("CLAUDECODE") != "1"
+    for wt in wts:
+        ok, why = classify_worktree(wt)
+        label = "%s [%s]" % (os.path.relpath(wt["path"], root), wt["branch"] or "detached")
+        if not ok:
+            print("keep    %s: %s" % (label, why))
+            continue
+        if not interactive:
+            print("removable %s: %s (run wt-clean in a terminal to remove)" % (label, why))
+            continue
+        if input("remove  %s (%s)? [y/N] " % (label, why)).strip().lower() != "y":
+            print("kept    %s" % label)
+            continue
+        print(remove_worktree(wt, label))
+
+
+def remove_worktree(wt, label):
+    r = subprocess.run(["git", "-C", wt["main"], "worktree", "remove", wt["path"]], capture_output=True, text=True)
+    if r.returncode != 0:
+        return "failed  %s: %s" % (label, r.stderr.strip())
+    msg = "removed %s" % label
+    if wt["branch"]:
+        r = subprocess.run(["git", "-C", wt["main"], "branch", "-d", wt["branch"]], capture_output=True, text=True)
+        msg += "; branch deleted" if r.returncode == 0 else \
+            "; branch %s kept: not fully merged locally (normal after squash merge; delete with git branch -D)" \
+            % wt["branch"]
+    return msg
+
+
+# ---------- styles (iTerm2) ----------
+
+ITERM_PROFILES = os.path.expanduser("~/Library/Application Support/iTerm2/DynamicProfiles/workhub.json")
+
+THEMES = {  # background, foreground
+    "light": ("#ffffff", "#1e1e1e"),
+    "dark": ("#1e1e1e", "#d4d4d4"),
+    "solarized-light": ("#fdf6e3", "#657b83"),
+    "solarized-dark": ("#002b36", "#839496"),
+    "light-green": ("#f0fff0", "#1e1e1e"),
+}
+
+
+def profile_name(key, styles):
+    if key == "hub":
+        return "Hub"
+    return "Stream %s" % key if key in styles else "Stream default"
+
+
+def _color(hexstr):
+    h = hexstr.lstrip("#")
+    if not re.fullmatch(r"[0-9a-fA-F]{6}", h):
+        raise WorkhubError("styles: bad color %r" % hexstr)
+    r, g, b = (int(h[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
+    return {"Red Component": r, "Green Component": g, "Blue Component": b, "Color Space": "sRGB"}
+
+
+def build_profiles(cfg):
+    st = cfg["styles"]
+    font = "%s %s" % (st["font"], st["font_size"])
+    entries = [("hub", st["initiatives"].get("hub") or {})]
+    entries += [(k, v or {}) for k, v in st["initiatives"].items() if k != "hub"]
+    entries.append(("default", {}))
+    profiles = []
+    for key, s in entries:
+        name = profile_name(key, st["initiatives"]) if key != "default" else "Stream default"
+        theme = s.get("theme", "light")
+        if theme not in THEMES:
+            raise WorkhubError("styles: unknown theme %r (known: %s)" % (theme, ", ".join(THEMES)))
+        bg, fg = THEMES[theme]
+        p = {"Name": name, "Guid": "workhub-" + re.sub(r"[^a-z0-9]+", "-", name.lower()),
+             "Normal Font": font, "Background Color": _color(bg), "Foreground Color": _color(fg)}
+        if s.get("tab"):
+            p["Tab Color"] = _color(s["tab"])
+            p["Use Tab Color"] = True
+        badge = s.get("badge", "")
+        if badge and badge != "stream":
+            p["Badge Text"] = badge
+        profiles.append(p)
+    return {"Profiles": profiles}
+
+
+def cmd_styles(args):
+    if sys.platform != "darwin":
+        print("styles: iTerm2 profiles are macOS-only; nothing to do here.")
+        return
+    cfg, _ = load_config(find_instance())
+    data = build_profiles(cfg)
+    for p in data["Profiles"]:
+        print("  %-24s font %s%s%s" % (p["Name"], p["Normal Font"], ", tab color" if "Tab Color" in p else "",
+                                        ", badge %s" % p["Badge Text"] if "Badge Text" in p else ""))
+    if not args.apply:
+        print("Preview only. Write to %s with: workhub styles --apply" % ITERM_PROFILES)
+        return
+    write_file(ITERM_PROFILES, json.dumps(data, indent=2) + "\n")
+    print("Wrote %s; iTerm2 loads it automatically." % ITERM_PROFILES)
 
 
 # ---------- init ----------
@@ -770,6 +1057,15 @@ def main(argv=None):
     s = sub.add_parser("archive", help="archive a stream")
     s.add_argument("stream")
     s.set_defaults(func=cmd_archive)
+    s = sub.add_parser("start", help="open a stream or hub session in this terminal tab")
+    s.add_argument("-r", "--resume", action="store_true", help="resume the named session (no first prompt)")
+    s.add_argument("target", metavar="stream|hub")
+    s.set_defaults(func=cmd_start)
+    s = sub.add_parser("wt-clean", help="remove clean worktrees whose work is merged")
+    s.set_defaults(func=cmd_wt_clean)
+    s = sub.add_parser("styles", help="iTerm2 profiles per initiative (macOS)")
+    s.add_argument("--apply", action="store_true", help="write the dynamic profiles file")
+    s.set_defaults(func=cmd_styles)
     s = sub.add_parser("help", help="cheat sheet for the current role")
     s.add_argument("--all", action="store_true")
     s.set_defaults(func=cmd_help)

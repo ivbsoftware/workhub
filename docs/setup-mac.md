@@ -33,10 +33,10 @@ brew install --cask iterm2
 
 Then in iTerm2:
 1. First time `workhub start` runs, macOS asks to let iTerm2 control iTerm2 (Automation). Allow it; that is how tabs get renamed and focused.
-2. Run `workhub styles` once. It writes `~/Library/Application Support/iTerm2/DynamicProfiles/workhub.json`; iTerm2 loads it automatically (profiles "Hub", "Stream <initiative>", "Stream default").
+2. Run `workhub styles --apply` once (plain `workhub styles` only previews). It writes `~/Library/Application Support/iTerm2/DynamicProfiles/workhub.json`; iTerm2 loads it automatically (profiles "Hub", "Stream <initiative>", "Stream default").
 3. Optional: set "Hub" as the default profile (Settings → Profiles → select → Other Actions → Set as Default).
 
-Customize colors in the instance config `styles:` block (theme, tab color, badge per initiative), then rerun `workhub styles`. Example themes: `light`, `solarized-light`, `solarized-dark`, `light-green`. Badge `stream` = show the stream name; any other text = fixed badge; empty = none.
+Customize colors in the instance config `styles:` block (theme, tab color, badge per initiative), then rerun `workhub styles --apply`. Until then `workhub start` only sets the tab title. Example themes: `light`, `solarized-light`, `solarized-dark`, `light-green`. Badge `stream` = show the stream name; any other text = fixed badge; empty = none.
 
 Always open sessions with `workhub start <stream>` (or `workhub start hub`) in a new tab (Cmd+T), never from inside Claude. `start` applies the profile, names the tab, sets `WORKHUB_STREAM`, and sets `CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1` so Claude doesn't overwrite the tab name.
 
