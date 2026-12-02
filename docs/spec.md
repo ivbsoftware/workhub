@@ -4,10 +4,10 @@ Build spec for `github.com/ivbsoftware/workhub` (MIT). A fresh Claude Code sessi
 
 ## How to use this spec
 
-1. Clone the repo and open it: `git clone https://github.com/ivbsoftware/workhub.git ~/src/workhub && cd ~/src/workhub`.
+1. Clone the repo and open it: `git clone https://github.com/ivbsoftware/workhub.git <clone> && cd <clone>` (`<clone>` = any local path).
 2. Start Claude Code with a strong model for design work: `claude --model opus`.
 3. Prompt: "Build the workhub plugin from `docs/spec.md`. Do milestone 1 of section 11 (Build order), run `claude plugin validate .`, then stop and show me the result." Then continue one milestone at a time.
-4. After milestone 5, dogfood in a separate instance folder (not inside the repo): `claude plugin marketplace add ~/src/workhub`, `claude plugin install workhub@workhub`, `workhub init ~/hubs/home`. Edits to the plugin apply after `/reload-plugins`.
+4. After milestone 5, dogfood in a separate instance folder (not inside the repo): `claude plugin marketplace add <clone>`, `claude plugin install workhub@workhub`, `workhub init ~/hubs/home`. Edits to the plugin apply after `/reload-plugins`.
 5. Keep this spec current: when a decision changes during the build, update the matching section in the same commit.
 6. Section 12 (Open items) lists choices for the user; the building session asks instead of guessing.
 
@@ -113,6 +113,8 @@ workhub/                         # repo root = marketplace root = plugin root
 │   ├── lead.md
 │   ├── process-stream.md
 │   └── hooks/pre-commit         # scrub hook template
+├── extras/
+│   └── statusline-command.sh    # status line; `workhub init` offers to install
 ├── docs/
 │   ├── concept.md
 │   ├── rules.md                 # sessions, who writes what, git, writing
@@ -398,7 +400,7 @@ Source adapters (`modules/sources/<name>.md`): each describes, for the skills to
 - Core never receives instance data or code. Ideas flow as text notes: problem, evidence (paraphrased, no names/links), proposed generic change.
 - `scrub-words.txt`: core ships generic patterns (secret-looking tokens, private-key headers, email addresses); each instance adds its own words (employer, people, hosts, internal tools, project names).
 - `workhub scrub` checks files or the staged diff against core + instance lists; exit 1 on hits.
-- `templates/hooks/pre-commit`: calls `workhub scrub --staged` with the instance list path; install into the core clone (`.git/hooks/pre-commit`) on machines that also hold an instance, so core commits are checked against every local instance list (configured via `WORKHUB_SCRUB_LISTS`, colon-separated).
+- `templates/hooks/pre-commit`: calls `workhub scrub --staged` with the instance list path; install into the core clone (`.git/hooks/pre-commit`) on machines that also hold an instance, so core commits are checked against every local instance list (configured via `WORKHUB_SCRUB_LISTS`, colon-separated). Until `workhub scrub` exists (milestone 11) the template is a self-contained `grep` of staged files against `<repo>/scrub-words.txt` plus the `WORKHUB_SCRUB_LISTS` files; empty lists pass.
 - CI in core: `claude plugin validate . --strict`, tests, scrub with core list.
 - Later `/workhub:upstream` skill: from the process stream's adopted improvements, draft a scrubbed note to `upstream/<date>-<slug>.md` in the instance, run scrub, show to the user; the user carries it to a core session or issue by hand.
 
@@ -409,7 +411,7 @@ Source adapters (`modules/sources/<name>.md`): each describes, for the skills to
 3. **CLI core**: instance resolution, registry read/write, `status`, `new`, `archive`, `help`; tests on a temp instance.
 4. **Sessions**: `start` (worktree creation, first prompts, running detection, refuse-inside-Claude), `wt-clean`; terminal integration off by default, `styles` for iTerm.
 5. **Stream skills**: stream-save, stream-status, share-fact, stream-new, stream-archive.
-6. **Dogfood loop**: `claude plugin marketplace add ~/src/workhub`, `claude plugin install workhub@workhub`; `workhub init ~/hubs/home`; create 2-3 streams (e.g. `hr-kitchen` docs, `sp-api` code); run a full day: start, save, status. Edits apply on `/reload-plugins`.
+6. **Dogfood loop**: `claude plugin marketplace add <clone>`, `claude plugin install workhub@workhub`; `workhub init ~/hubs/home`; create 2-3 streams (e.g. `hr-kitchen` docs, `sp-api` code); run a full day: start, save, status. Edits apply on `/reload-plugins`.
 7. **Hub skills without sources**: today (quick), wrap-up, doctor; `check`.
 8. **Source adapters**: GitHub first (CLI `gh`), then Jira (`jira-tracker.md`), Slack, email, calendar as MCP-backed descriptions; inbox and full today; failure handling and `state.json`.
 9. **Value module**: method doc, `report.py`, report skill, worklog validation in `check`; optional transcript-based hands-on and usage stats.

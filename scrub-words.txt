@@ -1,0 +1,14 @@
+# Core scrub denylist: generic patterns only (one term or extended regex per line, case-insensitive).
+# Instance lists add their own words (employer, people, hosts, internal tools, project names).
+# Private-key headers
+-----BEGIN [A-Z ]*PRIVATE KEY-----
+# Token-looking secrets
+gh[pousr]_[A-Za-z0-9]{36}
+github_pat_[A-Za-z0-9_]{40,}
+sk-ant-[A-Za-z0-9_-]{20,}
+sk-[A-Za-z0-9]{40,}
+AKIA[0-9A-Z]{16}
+xox[abprs]-[A-Za-z0-9-]{10,}
+AIza[0-9A-Za-z_-]{35}
+# Email addresses
+[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}

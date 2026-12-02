@@ -57,30 +57,13 @@ Always open sessions with `workhub start <stream>` (or `workhub start hub`) in a
 
 ### Status line
 
-`~/.claude/statusline-command.sh` shows: stream name (bold) · folder · git branch · context left (yellow ≤20%) · model.
+`extras/statusline-command.sh` (in the workhub clone) shows: stream name (bold, from `WORKHUB_STREAM`) · model · folder · git branch · context used · session cost · 5-hour and 7-day usage with time to reset. Percentages turn yellow at 50% and red at 80%. Needs `jq`.
 
-```sh
-#!/bin/sh
-input=$(cat)
-cwd=$(echo "$input" | jq -r '.workspace.current_dir // .cwd // ""')
-dir=$(basename "$cwd")
-branch=$(git -C "$cwd" --no-optional-locks symbolic-ref --short HEAD 2>/dev/null)
-remaining=$(echo "$input" | jq -r '.context_window.remaining_percentage // empty')
-model=$(echo "$input" | jq -r '.model.display_name // ""')
-CYAN='\033[0;36m'; BOLD_BLUE='\033[1;34m'; RED='\033[0;31m'; YELLOW='\033[0;33m'; BOLD='\033[1m'; RESET='\033[0m'
-line=""
-[ -n "$WORKHUB_STREAM" ] && line="$(printf "${BOLD}%s${RESET} " "$WORKHUB_STREAM")"
-line="$line$(printf "${CYAN}%s${RESET}" "$dir")"
-[ -n "$branch" ] && line="$line $(printf "${BOLD_BLUE}git:(${RED}%s${BOLD_BLUE})${RESET}" "$branch")"
-if [ -n "$remaining" ]; then
-  r=$(printf '%.0f' "$remaining")
-  if [ "$r" -le 20 ]; then line="$line $(printf "${YELLOW}ctx:%s%%${RESET}" "$r")"; else line="$line ctx:${r}%"; fi
-fi
-[ -n "$model" ] && line="$line [$model]"
-printf "%b" "$line"
+Install: `workhub init` offers to copy it, or by hand:
+
 ```
-
-Build note: ship this script in the repo (e.g. `extras/statusline-command.sh`) and have `workhub init` offer to install it.
+cp <clone>/extras/statusline-command.sh ~/.claude/statusline-command.sh
+```
 
 ## 4. Reply style (global CLAUDE.md)
 

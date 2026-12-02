@@ -1,0 +1,14 @@
+{
+  "name": "workhub",
+  "owner": {
+    "name": "ivbsoftware"
+  },
+  "description": "workhub: hub and stream sessions for Claude Code, state in Markdown + git.",
+  "plugins": [
+    {
+      "name": "workhub",
+      "source": "./",
+      "description": "Hub and stream sessions for parallel work, state in Markdown + git."
+    }
+  ]
+}
