@@ -172,7 +172,7 @@ sources:                         # enabled source modules + params
   jira:    {enabled: false, site: "", jql_extra: ""}
   slack:   {enabled: false, user_id: "", via: "mcp"}
   email:   {enabled: false, via: "mcp"}
-  calendar:{enabled: false, via: "mcp"}
+  calendar: {enabled: false, via: "mcp"}
 worklog:
   file: worklog.md
   effort_unit: "pro-days"        # name of the human-effort estimate column
@@ -180,7 +180,7 @@ worklog:
   discovery: {enabled: true, k_days: 2}
 report:
   enabled: true
-  readers: ["manager"]           # approvers/readers named in the report header
+  readers: []                    # approvers/readers named in the report header, e.g. ["manager"]
   rate_per_unit: 0               # money per effort unit; 0 = omit money
   currency: "USD"
   cost_tiers: []                 # e.g. [{name: "T1", max: 200}, {name: "T2", max: 800}]
@@ -194,6 +194,7 @@ styles:                          # optional, iTerm only
 ```
 
 - Unknown keys: `workhub check` WARNs. Missing optional sections use defaults above.
+- Parser: stdlib subset of YAML (block maps, flow maps and lists, quoted/plain scalars, `#` comments); no block lists.
 - Env overrides: `WORKHUB_HOME` (instance), `WORKHUB_WT` (worktree root).
 
 ## 5. File formats
@@ -349,7 +350,7 @@ Context hygiene and model routing (generic guidance in `docs/procedures.md`):
 
 General: Python 3.9+, stdlib only. Resolves instance (section 2). `workhub <sub> ...`. Exit 1 on error with a one-line message. Running-session detection: list `claude` processes, map `-n/--name/--resume <name>` args to tty; unnamed sessions reported with cwd.
 
-- **`init [path]`**: create an instance from `templates/instance/`, `git init`, create the process stream (`<prefix>-process`, docs) and its initiative, print setup hints (export `WORKHUB_HOME`, PATH line, optional pre-commit hook install). Refuse if `hub.config.md` exists.
+- **`init [path] [--name NAME]`**: create an instance from `templates/instance/` (path default cwd; name default `git config user.name`), create the process initiative `workhub` (prefix `wh`, `lead: hub`) and its stream `wh-process` (docs), `git init -b main`, initial commit, print setup hints (export `WORKHUB_HOME`, PATH line, optional pre-commit hook install, push once a private remote exists), offer to install `extras/statusline-command.sh` (interactive only; existing file kept as `.bak`; settings.json not edited). Refuse if `hub.config.md` or any template file exists, or if the path is inside the core clone.
 - **`status [stream]`**:
   - No arg: table of non-archived streams grouped by initiative (initiative header shows `what`, and `(lead: hub)` or `(no lead)`); lead first, tree glyphs for members. Columns: STREAM, RUNNING (tty or `-`), MODEL, STATE, AGE (days since `Updated:`, `!` if active and > stale_days), STATUS (first 70 chars). Code streams: second line with worktree branch and PR state (via `gh` if available, else branch only). Footer: "Other running sessions" (named non-stream + unnamed with cwd). Optional usage line if the value module can compute it; never fail status on it.
   - With stream: print the stream file; code stream adds worktree path (exists/not created) and branch/PR. Lead: lead file, then each member's Status, Now/Next, Waiting on, running or not, and how to reach it.

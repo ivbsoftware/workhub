@@ -1,0 +1,3 @@
+# Instance scrub denylist: words that must never reach the public workhub core
+# (employer, people, hosts, internal tools, project names). One term or extended
+# regex per line, case-insensitive; '#' starts a comment.
