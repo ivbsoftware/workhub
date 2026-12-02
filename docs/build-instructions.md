@@ -12,7 +12,7 @@ This file is the standing instruction set for the session that builds the plugin
 
 - **Paths**: use the actual clone path (`git rev-parse --show-toplevel`) wherever the docs say `~/src/workhub`. Make the docs path-neutral when you touch them (e.g. `<clone>`).
 - **One milestone at a time** (spec section 11). After each: run `claude plugin validate .` and the tests that exist, run the scrub check, commit, give a short summary, then wait for the user's "next".
-- **Git**: commit straight to `main` (solo repo). Ask before every push. If `gh` isn't logged in as `ivbsoftware`, ask the user to run `! gh auth login`.
+- **Git**: commit straight to `main` (solo repo). This is a deliberate bootstrap exception to the global rule "code changes happen in worktrees, never in a repo's main checkout": it holds until workhub exists. After milestone 6, workhub work goes through a stream and its worktree like any other repo. Ask before every push. If `gh` isn't logged in as `ivbsoftware`, ask the user to run `! gh auth login`.
 - **Ask, don't guess**: section 12 open items and anything unclear.
 - **Keep the spec current**: when a decision changes, update `docs/spec.md` in the same commit.
 - **Generic only**: no employer, people or internal-tool names, no internal URLs. The scrub check enforces it from milestone 1.
