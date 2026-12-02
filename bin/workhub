@@ -216,18 +216,81 @@ def write_file(path, text):
         f.write(text)
 
 
-def registry_append(instance, row):
+def find_instance():
+    env = os.environ.get("WORKHUB_HOME")
+    if env:
+        inst = os.path.abspath(os.path.expanduser(env))
+        if not os.path.isfile(os.path.join(inst, CONFIG_FILE)):
+            raise WorkhubError("WORKHUB_HOME=%s has no %s" % (env, CONFIG_FILE))
+        return inst
+    d = os.getcwd()
+    while True:
+        if os.path.isfile(os.path.join(d, CONFIG_FILE)):
+            return d
+        parent = os.path.dirname(d)
+        if parent == d:
+            raise WorkhubError("no workhub instance found: set WORKHUB_HOME or run `workhub init <path>`")
+        d = parent
+
+
+def _registry_table(instance):
     path = os.path.join(instance, "REGISTRY.md")
     with open(path, encoding="utf-8") as f:
         lines = f.read().splitlines()
     head = next((i for i, l in enumerate(lines) if l.replace(" ", "").startswith("|stream|")), None)
     if head is None:
         raise WorkhubError("REGISTRY.md: table header not found")
-    end = head + 1
+    end = head + 2
     while end < len(lines) and lines[end].startswith("|"):
         end += 1
-    lines.insert(end, "| " + " | ".join(row[h] for h in REGISTRY_HEADER) + " |")
+    return path, lines, head, end
+
+
+def registry_rows(instance):
+    _, lines, head, end = _registry_table(instance)
+    rows = []
+    for line in lines[head + 2:end]:
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) < len(REGISTRY_HEADER):
+            raise WorkhubError("REGISTRY.md: bad row: %s" % line)
+        row = dict(zip(REGISTRY_HEADER[:-1], cells))
+        row["goal"] = " / ".join(cells[len(REGISTRY_HEADER) - 1:])
+        rows.append(row)
+    return rows
+
+
+def registry_write(instance, rows):
+    path, lines, head, end = _registry_table(instance)
+    lines[head + 2:end] = ["| " + " | ".join(r[h] for h in REGISTRY_HEADER) + " |" for r in rows]
     write_file(path, "\n".join(lines) + "\n")
+
+
+def registry_append(instance, row):
+    registry_write(instance, registry_rows(instance) + [row])
+
+
+def registry_get(instance, name):
+    row = next((r for r in registry_rows(instance) if r["stream"] == name), None)
+    if row is None:
+        raise WorkhubError("unknown stream: %s" % name)
+    return row
+
+
+def read_initiatives(instance):
+    out, cur = {}, None
+    path = os.path.join(instance, "initiatives.md")
+    if not os.path.isfile(path):
+        return out
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            m = re.match(r"^## +(\S+)", line)
+            if m:
+                cur = out.setdefault(m.group(1), {})
+                continue
+            m = re.match(r"^- *([a-z_]+): *(.*?)(\s+#\s.*)?$", line.rstrip("\n"))
+            if m and cur is not None:
+                cur[m.group(1)] = m.group(2).strip()
+    return out
 
 
 def initiative_append(instance, ident, prefix, lead, what):
@@ -241,10 +304,366 @@ def initiative_append(instance, ident, prefix, lead, what):
     write_file(path, text)
 
 
+def stream_path(instance, row):
+    sub = ("streams", "archive") if row["state"] == "archived" else ("streams",)
+    return os.path.join(instance, *sub, row["stream"] + ".md")
+
+
+def read_stream(path):
+    """Return {text, status, updated (date or None), sections {title: body}}; empty dict if missing."""
+    if not os.path.isfile(path):
+        return {}
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    m = re.search(r"^Status: *(.*)$", text, re.M)
+    status = m.group(1).strip() if m else ""
+    m = re.search(r"^Updated: *(\d{4}-\d{2}-\d{2})", text, re.M)
+    try:
+        updated = datetime.date.fromisoformat(m.group(1)) if m else None
+    except ValueError:
+        updated = None
+    sections, cur = {}, None
+    for line in text.splitlines():
+        m = re.match(r"^## +(.+?)\s*$", line)
+        if m:
+            cur = m.group(1)
+            sections[cur] = []
+        elif cur:
+            sections[cur].append(line)
+    sections = {k: "\n".join(v).strip() for k, v in sections.items()}
+    return {"text": text, "status": status, "updated": updated, "sections": sections}
+
+
 def write_stream(instance, template, name, initiative, kind, repo, model, goal):
     values = dict(stream=name, initiative=initiative, kind=kind, repo=repo, model=model, goal=goal, date=today())
     write_file(os.path.join(instance, "streams", name + ".md"), render(os.path.join(TEMPLATES, template), values))
     registry_append(instance, dict(values, state="active"))
+
+
+def commit_instance(instance, cfg, paths, message):
+    """Commit the given instance paths per the git config; return a one-line note."""
+    if not cfg["git"]["auto_commit"]:
+        return "not committed (git.auto_commit: false)"
+    _git(instance, "add", "-A", "--", *paths)
+    r = _git(instance, "commit", "-q", "-m", message, "--", *paths)
+    if r.returncode != 0:
+        return "commit failed: %s" % (r.stderr.strip().splitlines() or ["?"])[-1]
+    if not cfg["git"]["remote"] or not _git(instance, "remote").stdout.strip():
+        return "committed"
+    for args in (("pull", "--rebase", "-q"), ("push", "-q")):
+        r = _git(instance, *args)
+        if r.returncode != 0:
+            return "committed; %s failed: %s" % (args[0], (r.stderr.strip().splitlines() or ["?"])[-1])
+    return "committed and pushed"
+
+
+# ---------- worktrees, running sessions ----------
+
+def wt_root(cfg):
+    return os.path.abspath(os.path.expanduser(os.environ.get("WORKHUB_WT") or cfg["paths"]["worktrees"]))
+
+
+def worktree_path(cfg, row):
+    repo = os.path.expanduser(row["repo"]).rstrip("/")
+    return os.path.join(wt_root(cfg), os.path.basename(repo), row["stream"])
+
+
+def _run(args, cwd=None, timeout=15):
+    try:
+        r = subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def code_info(cfg, row):
+    """Return (worktree path, one-line branch/PR summary)."""
+    wt = worktree_path(cfg, row)
+    if not os.path.isdir(wt):
+        return wt, "worktree: not created"
+    branch = _run(["git", "-C", wt, "symbolic-ref", "--short", "-q", "HEAD"])
+    if not branch:
+        return wt, "branch: (detached)"
+    line = "branch: %s" % branch
+    if shutil.which("gh"):
+        pr = _run(["gh", "pr", "view", branch, "--json", "number,state,url",
+                   "-q", '"#\\(.number) \\(.state) \\(.url)"'], cwd=wt)
+        line += " | PR: %s" % (pr or "none")
+    return wt, line
+
+
+def parse_claude_cmd(command):
+    """Return session name ('' if unnamed) if command runs the claude CLI, else None."""
+    toks = command.split()
+    names = [os.path.basename(t) for t in toks[:2]]
+    if names[:1] == ["claude"]:
+        idx = 0
+    elif len(names) == 2 and names[0] in ("node", "bun") and names[1] == "claude":
+        idx = 1
+    else:
+        return None
+    args = toks[idx + 1:]
+    for i, a in enumerate(args):
+        for flag in ("-n", "--name", "-r", "--resume"):
+            if a == flag and i + 1 < len(args) and not args[i + 1].startswith("-"):
+                return args[i + 1]
+            if a.startswith(flag + "=") and flag.startswith("--"):
+                return a.split("=", 1)[1]
+    return ""
+
+
+def _proc_cwd(pid):
+    if os.path.isdir("/proc/%s" % pid):
+        try:
+            return os.readlink("/proc/%s/cwd" % pid)
+        except OSError:
+            return ""
+    out = _run(["lsof", "-a", "-p", str(pid), "-d", "cwd", "-Fn"]) or ""
+    return next((l[1:] for l in out.splitlines() if l.startswith("n")), "")
+
+
+def running_sessions():
+    """Claude CLI sessions attached to a terminal: [{pid, tty, name, cwd}]."""
+    out = _run(["ps", "-axo", "pid=,tty=,command="]) or ""
+    found = []
+    for line in out.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) < 3 or parts[1] in ("??", "?"):
+            continue
+        name = parse_claude_cmd(parts[2])
+        if name is None:
+            continue
+        found.append({"pid": parts[0], "tty": parts[1], "name": name,
+                      "cwd": "" if name else _proc_cwd(parts[0])})
+    return found
+
+
+# ---------- status ----------
+
+def _age(info, row, cfg):
+    if not info.get("updated"):
+        return "?"
+    days = (datetime.date.today() - info["updated"]).days
+    stale = row["state"] == "active" and days > cfg["sessions"]["stale_days"]
+    return "%d%s" % (days, "!" if stale else "")
+
+
+def _table(rows):
+    widths = [max(len(r[i]) for r in rows if isinstance(r, list)) for i in range(len(rows[0]) - 1)]
+    out = []
+    for r in rows:
+        if isinstance(r, str):
+            out.append(r)
+        else:
+            out.append("  ".join(c.ljust(w) for c, w in zip(r, widths)) + "  " + r[-1])
+    return "\n".join(l.rstrip() for l in out)
+
+
+def status_all(instance, cfg):
+    rows = [r for r in registry_rows(instance) if r["state"] != "archived"]
+    inits = read_initiatives(instance)
+    running = running_sessions()
+    by_name = {s["name"]: s for s in running if s["name"]}
+    order = list(inits) + sorted({r["initiative"] for r in rows} - set(inits))
+    table = [["STREAM", "RUNNING", "MODEL", "STATE", "AGE", "STATUS"]]
+    for ini in order:
+        members = [r for r in rows if r["initiative"] == ini]
+        if not members:
+            continue
+        leads = [r for r in members if r["kind"] == "lead"]
+        others = [r for r in members if r["kind"] != "lead"]
+        meta = inits.get(ini, {})
+        head = "\n%s" % ini + (" - %s" % meta["what"] if meta.get("what") else "")
+        if meta.get("lead") == "hub":
+            head += " (lead: hub)"
+        elif not leads:
+            head += " (no lead)"
+        table.append(head)
+        for i, r in enumerate(leads + others):
+            glyph = "" if r["kind"] == "lead" else ("└─ " if i == len(members) - 1 else "├─ ")
+            info = read_stream(stream_path(instance, r))
+            sess = by_name.get(r["stream"])
+            table.append([glyph + r["stream"], sess["tty"] if sess else "-", r["model"], r["state"],
+                          _age(info, r, cfg), info.get("status", "(no stream file)")[:70]])
+            if r["kind"] == "code":
+                table.append("    " + code_info(cfg, r)[1])
+    if len(table) == 1:
+        return "No streams. Create one: workhub new <stream> <initiative> <code|docs|lead> <repo|-> <model> \"<goal>\""
+    names = {r["stream"] for r in rows}
+    other = [s for s in running if s["name"] not in names]
+    text = _table(table)
+    if other:
+        text += "\n\nOther running sessions:\n" + "\n".join(
+            "  %s  %s%s" % (s["name"] or "(unnamed)", s["tty"], "  " + s["cwd"] if s["cwd"] else "") for s in other)
+    return text
+
+
+def status_one(instance, cfg, name):
+    row = registry_get(instance, name)
+    info = read_stream(stream_path(instance, row))
+    if not info:
+        raise WorkhubError("stream file missing: %s" % stream_path(instance, row))
+    out = [info["text"].rstrip()]
+    if row["kind"] == "code":
+        wt, line = code_info(cfg, row)
+        out.append("\nWorktree: %s (%s)" % (wt, "exists" if os.path.isdir(wt) else "not created"))
+        if os.path.isdir(wt):
+            out.append(line)
+    if row["kind"] == "lead":
+        running = {s["name"]: s for s in running_sessions() if s["name"]}
+        members = [r for r in registry_rows(instance)
+                   if r["initiative"] == row["initiative"] and r["kind"] != "lead" and r["state"] != "archived"]
+        out.append("\n# Member streams")
+        for r in members:
+            m = read_stream(stream_path(instance, r))
+            sess = running.get(r["stream"])
+            reach = "running on %s" % sess["tty"] if sess else "not running: workhub start %s" % r["stream"]
+            secs = m.get("sections", {})
+            out.append("\n## %s (%s)\nStatus: %s | Updated: %s\nNow / Next:\n%s\nWaiting on:\n%s" % (
+                r["stream"], reach, m.get("status", "?"), m.get("updated") or "?",
+                secs.get("Now / Next") or "-", secs.get("Waiting on") or "-"))
+        if not members:
+            out.append("(none)")
+    return "\n".join(out)
+
+
+def cmd_status(args):
+    inst = find_instance()
+    cfg, _ = load_config(inst)
+    print(status_one(inst, cfg, args.stream) if args.stream else status_all(inst, cfg))
+
+
+# ---------- new, archive ----------
+
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+
+
+def cmd_new(args):
+    inst = find_instance()
+    cfg, _ = load_config(inst)
+    name, ini, kind, repo, model = args.stream, args.initiative, args.kind, args.repo, args.model
+    goal = args.goal.replace("|", "/").strip()
+    if not NAME_RE.match(name):
+        raise WorkhubError("bad stream name %r: use [a-z0-9][a-z0-9-]*" % name)
+    if kind == "code":
+        if repo == "-" or not os.path.isdir(os.path.expanduser(repo)):
+            raise WorkhubError("repo not found: %s" % repo)
+    elif repo != "-":
+        raise WorkhubError("repo must be '-' for kind %s" % kind)
+    rows = registry_rows(inst)
+    if any(r["stream"] == name for r in rows):
+        raise WorkhubError("stream exists: %s" % name)
+    live_lead = [r for r in rows if r["initiative"] == ini and r["kind"] == "lead" and r["state"] != "archived"]
+    if kind == "lead" and live_lead:
+        raise WorkhubError("initiative %s already has lead %s" % (ini, live_lead[0]["stream"]))
+
+    inits = read_initiatives(inst)
+    notes, paths = [], ["REGISTRY.md", "streams/%s.md" % name]
+    if ini not in inits:
+        notes.append("warning: initiative %s not in initiatives.md (add it; /workhub:stream-new does)" % ini)
+    write_stream(inst, "lead.md" if kind == "lead" else "stream.md", name, ini, kind, repo, model, goal)
+    meta = inits.get(ini, {})
+    if kind != "lead" and not live_lead and ini in inits and meta.get("lead") != "hub":
+        prefix = meta.get("prefix") or ini
+        lead = prefix + "-lead"
+        if any(r["stream"] == lead for r in rows):
+            notes.append("warning: %s exists but is archived; no lead created" % lead)
+        else:
+            write_stream(inst, "lead.md", lead, ini, "lead", "-", cfg["sessions"]["lead_model"],
+                         "lead of %s: cross-stream status, planning, delegation; no code" % ini)
+            paths.append("streams/%s.md" % lead)
+            notes.append("also created lead stream %s (start: workhub start %s)" % (lead, lead))
+    notes.append("git: " + commit_instance(inst, cfg, paths, "new: %s" % name))
+    print("\n".join(["Created %s (%s, %s)." % (name, ini, kind)] + notes + ["Start: workhub start %s" % name]))
+
+
+def cmd_archive(args):
+    inst = find_instance()
+    cfg, _ = load_config(inst)
+    rows = registry_rows(inst)
+    row = next((r for r in rows if r["stream"] == args.stream), None)
+    if row is None:
+        raise WorkhubError("unknown stream: %s" % args.stream)
+    if row["state"] == "archived":
+        raise WorkhubError("already archived: %s" % args.stream)
+    src = stream_path(inst, row)
+    row["state"] = "archived"
+    dst = stream_path(inst, row)
+    notes = []
+    if os.path.isfile(src):
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        os.replace(src, dst)
+    else:
+        notes.append("warning: stream file missing: %s" % src)
+    registry_write(inst, rows)
+    if row["kind"] == "code" and os.path.isdir(worktree_path(cfg, row)):
+        notes.append("worktree remains: %s (clean up with: workhub wt-clean)" % worktree_path(cfg, row))
+    rel = "streams/%s.md" % row["stream"]
+    notes.append("git: " + commit_instance(inst, cfg, ["REGISTRY.md", rel, "streams/archive/" + row["stream"] + ".md"],
+                                           "archive: %s" % row["stream"]))
+    print("\n".join(["Archived %s." % row["stream"]] + notes))
+
+
+# ---------- help ----------
+
+ROLES = ("terminal", "hub", "lead", "stream")
+
+
+def cheatsheet():
+    with open(os.path.join(PLUGIN_ROOT, "README.md"), encoding="utf-8") as f:
+        text = f.read()
+    m = re.search(r"<!-- cheatsheet -->(.*?)<!-- /cheatsheet -->", text, re.S)
+    if not m:
+        raise WorkhubError("README.md: cheat sheet block not found")
+    return [(r, t.replace("`", "")) for r, t in re.findall(r"^- \[(\w+)\] (.*)$", m.group(1), re.M)]
+
+
+def detect_role():
+    """Return (role, stream or None)."""
+    stream = os.environ.get("WORKHUB_STREAM")
+    try:
+        inst = find_instance()
+        cfg, _ = load_config(inst)
+    except (WorkhubError, OSError):
+        inst = cfg = None
+    if stream:
+        kind = None
+        if inst:
+            kind = next((r["kind"] for r in registry_rows(inst) if r["stream"] == stream), None)
+        return ("lead" if kind == "lead" else "stream"), stream
+    if inst:
+        cwd = os.path.realpath(os.getcwd())
+        if cwd == os.path.realpath(inst):
+            return "hub", None
+        root = os.path.realpath(wt_root(cfg))
+        if cwd.startswith(root + os.sep):
+            parts = os.path.relpath(cwd, root).split(os.sep)
+            if len(parts) >= 2:
+                return "stream", parts[1]
+    return "terminal", None
+
+
+def cmd_help(args):
+    lines = cheatsheet()
+    if args.all:
+        out = []
+        for role in ROLES:
+            out.append("%s:" % role.capitalize())
+            out += ["  " + t for r, t in lines if r == role]
+        print("\n".join(out))
+        return
+    role, stream = detect_role()
+    out = ["workhub help - role: %s%s" % (role, " (%s)" % stream if stream else "")]
+    out += ["  " + t for r, t in lines if r == role]
+    if role != "terminal":
+        out.append("Terminal (run in a new tab, or as ! <cmd> here):")
+        out += ["  " + t for r, t in lines if r == "terminal"]
+    if role in ("stream", "lead"):
+        mine = {t.split(" - ")[0] for r, t in lines if r == role}
+        hub_only = [t.split(" - ")[0] for r, t in lines if r == "hub" and t.split(" - ")[0] not in mine]
+        out.append("Not here (hub only): " + ", ".join(hub_only))
+    out.append("All roles: workhub help --all")
+    print("\n".join(out))
 
 
 # ---------- init ----------
@@ -337,6 +756,23 @@ def main(argv=None):
     s.add_argument("path", nargs="?")
     s.add_argument("--name", help="display name (default: git user.name)")
     s.set_defaults(func=cmd_init)
+    s = sub.add_parser("status", help="all streams, or one in detail")
+    s.add_argument("stream", nargs="?")
+    s.set_defaults(func=cmd_status)
+    s = sub.add_parser("new", help="create a stream")
+    s.add_argument("stream")
+    s.add_argument("initiative")
+    s.add_argument("kind", choices=["code", "docs", "lead"])
+    s.add_argument("repo", help="main checkout path for code, '-' otherwise")
+    s.add_argument("model")
+    s.add_argument("goal")
+    s.set_defaults(func=cmd_new)
+    s = sub.add_parser("archive", help="archive a stream")
+    s.add_argument("stream")
+    s.set_defaults(func=cmd_archive)
+    s = sub.add_parser("help", help="cheat sheet for the current role")
+    s.add_argument("--all", action="store_true")
+    s.set_defaults(func=cmd_help)
     args = p.parse_args(argv)
     try:
         args.func(args)
