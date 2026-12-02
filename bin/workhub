@@ -780,9 +780,7 @@ def cmd_start(args):
     inst = find_instance()
     cfg, _ = load_config(inst)
     plan = start_plan(inst, cfg, args.target, args.resume)
-    if os.environ.get("CLAUDECODE") == "1" or not (sys.stdin.isatty() and sys.stdout.isatty()):
-        raise WorkhubError("not from inside a Claude session; in a new terminal tab run: workhub start %s%s"
-                           % ("-r " if args.resume else "", args.target))
+    # Switching to a running session is safe from anywhere, including inside Claude.
     sess = next((s for s in running_sessions() if s["name"] == plan["name"]), None)
     if sess:
         if terminal_mode(cfg) == "iterm" and focus_iterm_tty(sess["tty"]):
@@ -790,6 +788,9 @@ def cmd_start(args):
         else:
             print("%s is already running on %s." % (plan["name"], sess["tty"]))
         return
+    if os.environ.get("CLAUDECODE") == "1" or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise WorkhubError("not from inside a Claude session; in a new terminal tab run: workhub start %s%s"
+                           % ("-r " if args.resume else "", args.target))
     if plan["worktree"]:
         for n in create_worktree(plan["repo"], plan["worktree"]):
             print(n)

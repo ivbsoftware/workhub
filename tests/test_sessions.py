@@ -63,6 +63,21 @@ class Start(CliTest):
         self.assertEqual(rc, 1)
         self.assertIn("in a new terminal tab run: workhub start sp-docs", out)
 
+    def test_switches_to_running_session_inside_claude(self):
+        wh.running_sessions = lambda: [{"pid": "1", "tty": "ttys007", "name": "sp-docs", "cwd": ""}]
+        focused = []
+        saved = wh.focus_iterm_tty, wh.terminal_mode
+        wh.focus_iterm_tty = lambda tty: focused.append(tty) or True
+        wh.terminal_mode = lambda cfg: "iterm"
+        os.environ["CLAUDECODE"] = "1"
+        try:
+            rc, out = self.run_cli("start", "sp-docs")
+        finally:
+            os.environ.pop("CLAUDECODE")
+            wh.focus_iterm_tty, wh.terminal_mode = saved
+        self.assertEqual((rc, focused), (0, ["ttys007"]))
+        self.assertIn("switched to its tab", out)
+
 
 class WtClean(CliTest):
     def setUp(self):
