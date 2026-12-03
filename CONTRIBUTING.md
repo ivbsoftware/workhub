@@ -15,8 +15,9 @@ claude plugin install workhub@workhub
 ## Before each commit
 
 - `claude plugin validate .`
-- Tests in `tests/` (once they exist).
-- Scrub: the pre-commit hook checks staged files against `scrub-words.txt` plus the lists in `WORKHUB_SCRUB_LISTS` (colon-separated paths, e.g. your instance's `scrub-words.txt`).
+- Tests: `python3 -m unittest discover -s tests`.
+- Scrub: the pre-commit hook runs `workhub scrub --staged`: staged files against core `scrub-words.txt`, the instance list (`WORKHUB_HOME`) and the lists in `WORKHUB_SCRUB_LISTS` (colon-separated paths, e.g. other instances' `scrub-words.txt`). Details: [docs/upstream.md](docs/upstream.md).
+- CI (`.github/workflows/ci.yml`) runs `claude plugin validate . --strict`, the tests on Python 3.9 and current, and `workhub scrub .` with the core list.
 
 ## Rules
 

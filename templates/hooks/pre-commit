@@ -1,34 +1,14 @@
 #!/bin/sh
-# workhub scrub pre-commit hook (minimal version; `workhub scrub --staged` replaces it later).
-# Checks staged files against <repo>/scrub-words.txt plus every list in WORKHUB_SCRUB_LISTS
-# (colon-separated). One term or extended regex per line, '#' comments, case-insensitive.
-# Install: ln -s ../../templates/hooks/pre-commit .git/hooks/pre-commit
+# workhub scrub pre-commit hook: blocks a commit when staged files match a denylist
+# (core scrub-words.txt, the current instance's, and WORKHUB_SCRUB_LISTS, colon-separated).
+# Install: ln -s <clone>/templates/hooks/pre-commit <repo>/.git/hooks/pre-commit
 
-top=$(git rev-parse --show-toplevel) || exit 1
-patterns=$(mktemp) || exit 1
-trap 'rm -f "$patterns" "$patterns.out"' EXIT
-
-add_list() {
-  [ -f "$1" ] || { [ -n "$1" ] && echo "scrub: list not found, skipped: $1" >&2; return; }
-  grep -v '^[[:space:]]*#' "$1" | grep -v '^[[:space:]]*$' >> "$patterns"
-}
-
-add_list "$top/scrub-words.txt"
-old_ifs=$IFS; IFS=:
-for list in $WORKHUB_SCRUB_LISTS; do add_list "$list"; done
-IFS=$old_ifs
-
-[ -s "$patterns" ] || exit 0
-
-out="$patterns.out"
-git diff --cached --name-only --diff-filter=ACMR | while IFS= read -r f; do
-  git show ":$f" | grep -I -n -o -i -E -f "$patterns" | sed "s|^|$f:|"
-done > "$out"
-hits=0
-[ -s "$out" ] && { hits=1; cat "$out"; }
-
-if [ "$hits" -ne 0 ]; then
-  echo "scrub: denylisted terms found (file:line:term). Commit blocked." >&2
+# Prefer the CLI of the clone this hook lives in (symlinked), else workhub on PATH.
+self=$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$0" 2>/dev/null)
+wh="$(dirname "$self")/../../bin/workhub"
+[ -x "$wh" ] || wh=$(command -v workhub)
+if [ -z "$wh" ]; then
+  echo "scrub: workhub CLI not found (symlink this hook from the clone, or put <clone>/bin on PATH); commit blocked" >&2
   exit 1
 fi
-exit 0
+exec "$wh" scrub --staged

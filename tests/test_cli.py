@@ -261,6 +261,75 @@ class Check(CliTest):
         self.assertEqual(len(msgs), len(listed ^ skills))
 
 
+class Scrub(CliTest):
+    def setUp(self):
+        super().setUp()
+        os.environ.pop("WORKHUB_SCRUB_LISTS", None)
+        wh.write_file(os.path.join(self.inst, "scrub-words.txt"), "# instance words\nAcmeCorp\n")
+        self.extra = os.path.join(self.repo, "extra.txt")
+        wh.write_file(self.extra, "secret-host\\.example\n")
+
+    def tearDown(self):
+        os.environ.pop("WORKHUB_SCRUB_LISTS", None)
+        super().tearDown()
+
+    def test_files(self):
+        wh.write_file(os.path.join(self.repo, "a.md"), "fine\nworks at acmecorp now\n")
+        wh.write_file(os.path.join(self.repo, "b.md"), "mail " + "someone" + "@" + "example.com\n")
+        with open(os.path.join(self.repo, "bin.dat"), "wb") as f:
+            f.write(b"\0AcmeCorp")
+        os.chdir(self.repo)
+        rc, out = self.run_cli("scrub", ".")
+        self.assertEqual(rc, 1)
+        self.assertIn("a.md:2:acmecorp", out)
+        self.assertIn("b.md:1:someone" + "@" + "example.com", out)
+        self.assertNotIn("bin.dat", out)
+        self.assertNotIn("extra.txt", out)
+        os.environ["WORKHUB_SCRUB_LISTS"] = self.extra + ":/nope.txt"
+        wh.write_file(os.path.join(self.repo, "a.md"), "see secret-host.example\n")
+        os.remove(os.path.join(self.repo, "b.md"))
+        rc, out = self.run_cli("scrub", "a.md")
+        self.assertEqual(rc, 1)
+        self.assertIn("a.md:1:secret-host.example", out)
+        self.assertIn("list not found, skipped: /nope.txt", out)
+        wh.write_file(os.path.join(self.repo, "a.md"), "clean\n")
+        rc, out = self.run_cli("scrub", "a.md")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("scrub: clean", out)
+
+    def test_staged_and_hook(self):
+        os.chdir(self.repo)
+        subprocess.run(["git", "init", "-q"], check=True)
+        wh.write_file(os.path.join(self.repo, "a.md"), "AcmeCorp\n")
+        wh.write_file(os.path.join(self.repo, "scrub-words.txt"), "AcmeCorp\n")
+        subprocess.run(["git", "add", "a.md", "scrub-words.txt"], check=True)
+        wh.write_file(os.path.join(self.repo, "a.md"), "clean in worktree, dirty in index\n")
+        rc, out = self.run_cli("scrub", "--staged")
+        self.assertEqual(rc, 1)
+        self.assertIn("a.md:1:AcmeCorp", out)
+        self.assertNotIn("scrub-words.txt:", out)
+        hook = os.path.join(wh.TEMPLATES, "hooks", "pre-commit")
+        r = subprocess.run(["sh", hook], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("commit blocked", r.stderr)
+        subprocess.run(["git", "add", "a.md"], check=True)
+        r = subprocess.run(["sh", hook], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_bad_pattern(self):
+        wh.write_file(os.path.join(self.inst, "scrub-words.txt"), "bad[\n")
+        rc, out = self.run_cli("scrub", self.repo)
+        self.assertEqual(rc, 1)
+        self.assertIn("bad pattern", out)
+
+    def test_check_hook_info(self):
+        os.makedirs(os.path.join(self.inst, "upstream"))
+        self.assertIn("no scrub pre-commit hook", "\n".join(m for _, m in wh.check_instance(self.inst)))
+        os.symlink(os.path.join(wh.TEMPLATES, "hooks", "pre-commit"),
+                   os.path.join(self.inst, ".git", "hooks", "pre-commit"))
+        self.assertNotIn("no scrub pre-commit hook", "\n".join(m for _, m in wh.check_instance(self.inst)))
+
+
 class Running(unittest.TestCase):
     def test_parse(self):
         p = wh.parse_claude_cmd
