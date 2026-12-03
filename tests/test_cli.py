@@ -1,5 +1,7 @@
+import datetime
 import io
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -186,6 +188,77 @@ class Help(CliTest):
         out = self.run_cli("help", "--all")[1]
         for role in ("Terminal:", "Hub:", "Lead:", "Stream:"):
             self.assertIn(role, out)
+
+
+class Check(CliTest):
+    def setUp(self):
+        super().setUp()
+        self.saved_pr = wh.pr_state
+        wh.pr_state = lambda wt, branch: "MERGED"
+        self.run_cli("new", "sp-api", "side-project", "code", self.repo, "sonnet", "api")
+        self.run_cli("new", "sp-docs", "side-project", "docs", "-", "sonnet", "docs")
+
+    def tearDown(self):
+        wh.pr_state = self.saved_pr
+        super().tearDown()
+
+    def messages(self):
+        return [(l, m) for l, m in wh.check_instance(self.inst) if "cheat sheet" not in m]
+
+    def test_fresh_instance(self):
+        self.assertEqual(self.messages(), [("INFO", "instance has no git remote: add a private one and push"),
+                                           ("INFO", "no wrap-up recorded yet (/workhub:wrap-up)")])
+        rc, out = self.run_cli("check")
+        self.assertEqual(rc, 0, out)
+        self.assertRegex(out, r"check: 0 FAIL, \d+ WARN, \d+ INFO")
+
+    def test_problems(self):
+        old = (datetime.date.today() - datetime.timedelta(days=30)).isoformat()
+        streams = os.path.join(self.inst, "streams")
+        os.remove(os.path.join(streams, "sp-docs.md"))
+        wh.write_file(os.path.join(streams, "stray.md"), "# stray\n")
+        path = os.path.join(streams, "sp-api.md")
+        wh.write_file(path, read(path).replace("Updated: %s" % wh.today(), "Updated: %s" % old))
+        rows = wh.registry_rows(self.inst)
+        rows.append(dict(rows[-1], stream="hr-x", initiative="home", kind="docs", repo="-"))
+        rows.append(dict(rows[-1], stream="sp-old", state="archived"))
+        wh.registry_write(self.inst, rows)
+        wh.write_file(os.path.join(streams, "hr-x.md"), "# hr-x\n")
+        proc = os.path.join(streams, "wh-process.md")
+        wh.write_file(proc, read(proc).replace(
+            "## Retros", "- %s | hub | idea | ev | open\n- %s | hub | new idea | ev | open\n\n## Retros"
+            % (old, wh.today())))
+        wh.write_file(os.path.join(self.inst, "daily", old + ".md"), "# x\n\n## Wrap-up\n")
+        wh.write_file(os.path.join(self.inst, "hub.config.md"),
+                      read(os.path.join(self.inst, "hub.config.md")).replace("user:", "bogus: 1\nuser:"))
+        subprocess.run(["git", "init", "-q", self.repo], check=True)
+        subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", "c"], cwd=self.repo, check=True)
+        for args in (["-b", "feat", "sp-api"], ["--detach", "gone"]):
+            subprocess.run(["git", "worktree", "add", "-q"] + args[:-1] + [os.path.join(self.wt, "repo", args[-1])],
+                           cwd=self.repo, check=True)
+        res = self.messages()
+        self.assertEqual([l for l, _ in res], sorted((l for l, _ in res), key=wh.LEVELS.index))
+        text = "\n".join("%s %s" % r for r in res)
+        for want in ["FAIL sp-docs: registry row has no stream file",
+                     "FAIL streams/stray.md: stream file without registry row",
+                     "FAIL hr-x: initiative home not in initiatives.md",
+                     "WARN hr-x: no Status line", "WARN hr-x: missing or invalid Updated",
+                     "WARN sp-api: stale", "WARN sp-old: archived, but no file",
+                     "WARN initiative home has no lead",
+                     "WARN wh-process: 1 improvements open > 14 days, oldest %s" % old,
+                     "WARN last wrap-up %s, 30 days ago" % old,
+                     "WARN hub.config.md: unknown key bogus",
+                     "WARN worktree repo/gone: no live code stream",
+                     "INFO worktree repo/sp-api: branch feat is merged",
+                     "WARN instance has uncommitted changes"]:
+            self.assertIn(want, text)
+        self.assertEqual(self.run_cli("check")[0], 1)
+
+    def test_cheatsheet(self):
+        msgs = [m for _, m in wh.check_instance(self.inst) if "cheat sheet" in m]
+        listed = {n for _, t in wh.cheatsheet() for n in re.findall(r"/workhub:([\w-]+)", t)}
+        skills = set(os.listdir(os.path.join(wh.PLUGIN_ROOT, "skills")))
+        self.assertEqual(len(msgs), len(listed ^ skills))
 
 
 class Running(unittest.TestCase):
