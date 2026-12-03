@@ -29,7 +29,7 @@ Optimizations: free bullets under `## Optimizations`, one per practice in use th
 - **Multiplier** = baseline ÷ hands-on days. No extra factor for parallel sessions: merging the timeline already credits them, a factor would count them twice.
 - **Spend**: last snapshot of each month in the period (mtd), projected from the last one. Net value = baseline × `report.rate_per_unit` − spend, only if the rate is above 0.
 - **Cost tier**: the first entry of `report.cost_tiers` whose `max` covers the projected spend.
-- **Usage share** (optional): session cost from transcripts (`cost-state` records, a session dated by its last activity), by initiative.
+- **Usage share** (optional): session cost from transcripts (`cost-state` records, a session dated by its last activity), by initiative; and by model, with the share of input tokens served from the prompt cache (cache reads ÷ all input incl. cache reads and writes).
 
 ## Mapping transcript dirs
 Claude Code keeps one transcript folder per working directory, named after the path with every non-alphanumeric character replaced by `-`. A folder maps to:

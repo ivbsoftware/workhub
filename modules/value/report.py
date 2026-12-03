@@ -153,15 +153,17 @@ def is_prompt(d):
 
 
 def scan_transcripts(projects, start, end):
-    """Per project dir name: {prompts: [aware datetimes], cost, sessions}, local dates start..end.
-    Session cost = its largest cost-state total, dated by the session's last activity."""
+    """Per project dir name: {prompts: [aware datetimes], cost, sessions, models}, local dates start..end.
+    Session cost = its largest cost-state total (with its per-model split), dated by the session's last activity.
+    models: {model: {cost, input, cache_read}} with input = all input tokens incl. cache reads and writes."""
     out = {}
     lo = datetime.datetime.combine(start, datetime.time()).timestamp()
     for f in glob.glob(os.path.join(projects, "*", "*.jsonl")):
         if os.path.getmtime(f) < lo:
             continue
-        rec = out.setdefault(os.path.basename(os.path.dirname(f)), {"prompts": [], "cost": 0.0, "sessions": 0})
-        cost, last = 0.0, None
+        rec = out.setdefault(os.path.basename(os.path.dirname(f)), {"prompts": [], "cost": 0.0, "sessions": 0,
+                                                                   "models": {}})
+        cost, models, last = 0.0, {}, None
         with open(f, encoding="utf-8", errors="replace") as fh:
             for line in fh:
                 if '"timestamp"' not in line and '"cost-state"' not in line:
@@ -172,9 +174,11 @@ def scan_transcripts(projects, start, end):
                     continue
                 if d.get("type") == "cost-state":
                     try:
-                        cost = max(cost, float(d.get("totalCostUSD") or 0))
+                        total = float(d.get("totalCostUSD") or 0)
                     except (TypeError, ValueError):
-                        pass
+                        continue
+                    if total >= cost:
+                        cost, models = total, d.get("modelUsage") or {}
                     continue
                 ts = _ts(d.get("timestamp"))
                 if ts is None:
@@ -185,6 +189,17 @@ def scan_transcripts(projects, start, end):
         if cost and last and start <= last.astimezone().date() <= end:
             rec["cost"] += cost
             rec["sessions"] += 1
+            for model, mu in models.items():
+                if not isinstance(mu, dict):
+                    continue
+                m = rec["models"].setdefault(model, {"cost": 0.0, "input": 0, "cache_read": 0})
+                try:
+                    m["cost"] += float(mu.get("costUSD") or 0)
+                    m["cache_read"] += int(mu.get("cacheReadInputTokens") or 0)
+                    m["input"] += sum(int(mu.get(k) or 0) for k in
+                                      ("inputTokens", "cacheReadInputTokens", "cacheCreationInputTokens"))
+                except (TypeError, ValueError):
+                    pass
     return {k: v for k, v in out.items() if v["prompts"] or v["cost"]}
 
 
@@ -250,7 +265,7 @@ def build(inst, start, end, projects=None):
         notes.append("no spend snapshot in range: add `- spend | YYYY-MM-DD | mtd N | projected N` to %s" % wl["file"])
 
     # Transcripts: hands-on time and usage share, this instance's dirs only.
-    hands, usage, unmapped = None, {}, {}
+    hands, usage, unmapped, models = None, {}, {}, {}
     if projects:
         pairs = dir_map(inst, cfg)
         prompts = []
@@ -264,6 +279,10 @@ def build(inst, start, end, projects=None):
             u = usage.setdefault(label, {"cost": 0.0, "sessions": 0})
             u["cost"] += rec["cost"]
             u["sessions"] += rec["sessions"]
+            for model, mu in rec["models"].items():
+                m = models.setdefault(model, {"cost": 0.0, "input": 0, "cache_read": 0})
+                for key in m:
+                    m[key] += mu[key]
         if prompts:
             hands = {c: hands_on_hours(prompts, c) / DAY_HOURS for c in (GAP_CAP_MIN,) + CAP_RANGE_MIN}
         for name in sorted(unmapped):
@@ -346,6 +365,12 @@ def build(inst, start, end, projects=None):
             out.append("No sessions in mapped dirs.")
         if unmapped:
             out += ["", "Unmapped (not counted): %s" % ", ".join(sorted(unmapped))]
+        model_cost = sum(m["cost"] for m in models.values())
+        if model_cost:
+            out += ["", "## Usage by model", "", "| Model | Cost share | Cache reads of input |", "|---|---|---|"]
+            out += ["| %s | %d%% | %s |" % (n, round(100 * m["cost"] / model_cost),
+                                            "%d%%" % round(100 * m["cache_read"] / m["input"]) if m["input"] else "-")
+                    for n, m in sorted(models.items(), key=lambda x: -x[1]["cost"])]
 
     out += ["", "## Optimizations in use", ""] + (["- " + o for o in opts] or ["None recorded."])
     out += ["", "## Method", "",
