@@ -12,7 +12,7 @@ description: End-of-day wrap-up for the workhub hub: log delivered items to the 
 
 ## Collect (scripts and subagents first; only conclusions enter the context)
 1. Dated Log lines in range from `streams/*.md` and `streams/archive/*.md`, per stream.
-2. Code streams (registry `kind: code`): merged PRs by the user in range. Follow `${CLAUDE_PLUGIN_ROOT}/modules/sources/github.md` if the `github` source is enabled and that file exists; else `gh pr list --state merged --author @me --search "merged:<from>..<to>" --json number,title,url,mergedAt` in the stream's repo if `gh` is available; else note "PRs not checked".
+2. Code streams (registry `kind: code`): merged PRs by the user in range. Follow `${CLAUDE_PLUGIN_ROOT}/modules/sources/github.md` if the `github` source is enabled and that file exists; else, if `gh` is available, run that file's "Merged PRs in a range" query anyway (it handles the UTC date shift); else note "PRs not checked".
 3. Git activity in range in each code stream's worktree (`git -C <worktree> log --since <from> --oneline`).
 4. Existing lines in the work log file (`worklog.file`) dated in range, to dedupe by evidence link and item.
 
