@@ -1,6 +1,6 @@
 {
   "name": "workhub",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Run many parallel work streams with Claude Code: a hub session for status and planning, one small session per stream, all state in Markdown files in git.",
   "author": { "name": "ivbsoftware" },
   "homepage": "https://github.com/ivbsoftware/workhub",
