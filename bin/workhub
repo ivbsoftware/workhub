@@ -885,6 +885,156 @@ def remove_worktree(wt, label):
     return msg
 
 
+# ---------- check ----------
+
+WRAPUP_DAYS = 3
+IMPROVEMENT_DAYS = 14
+LEVELS = ("FAIL", "WARN", "INFO")
+DATE_RE = r"(\d{4}-\d{2}-\d{2})"
+
+
+def _days_since(iso):
+    try:
+        return (datetime.date.today() - datetime.date.fromisoformat(iso)).days
+    except ValueError:
+        return None
+
+
+def _check_registry(inst, cfg, out):
+    rows = registry_rows(inst)
+    inits = read_initiatives(inst)
+    for r in rows:
+        name, live = r["stream"], r["state"] != "archived"
+        path = stream_path(inst, r)
+        info = read_stream(path)
+        if not info:
+            out.append(("FAIL", "%s: registry row has no stream file %s" % (name, os.path.relpath(path, inst)))
+                       if live else ("WARN", "%s: archived, but no file in streams/archive/" % name))
+        if not live:
+            continue
+        if r["initiative"] not in inits:
+            out.append(("FAIL", "%s: initiative %s not in initiatives.md" % (name, r["initiative"])))
+        if r["kind"] == "code" and not os.path.isdir(os.path.expanduser(r["repo"])):
+            out.append(("FAIL", "%s: repo not found: %s" % (name, r["repo"])))
+        if info:
+            if not info["status"]:
+                out.append(("WARN", "%s: no Status line" % name))
+            if not info["updated"]:
+                out.append(("WARN", "%s: missing or invalid Updated date" % name))
+            elif r["state"] == "active" and _age(info, r, cfg).endswith("!"):
+                out.append(("WARN", "%s: stale, Updated %s (run /workhub:stream-save in it, or check reality)"
+                            % (name, info["updated"])))
+    known = {r["stream"] for r in rows}
+    for sub in ("streams", os.path.join("streams", "archive")):
+        d = os.path.join(inst, sub)
+        for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+            if n.endswith(".md") and n[:-3] not in known:
+                out.append(("FAIL", "%s/%s: stream file without registry row" % (sub, n)))
+    for ini in sorted({r["initiative"] for r in rows if r["state"] != "archived"}):
+        live = [r for r in rows if r["initiative"] == ini and r["state"] != "archived"]
+        if inits.get(ini, {}).get("lead") != "hub" and not any(r["kind"] == "lead" for r in live):
+            out.append(("WARN", "initiative %s has no lead (create <prefix>-lead, or set lead: hub)" % ini))
+    return rows
+
+
+def _check_worktrees(cfg, rows, out):
+    expected = {os.path.realpath(worktree_path(cfg, r)): r["stream"]
+                for r in rows if r["kind"] == "code" and r["state"] != "archived"}
+    root = wt_root(cfg)
+    for wt in list_worktrees(root):
+        label = os.path.relpath(wt["path"], root)
+        stream = expected.get(os.path.realpath(wt["path"]))
+        if not stream:
+            out.append(("WARN", "worktree %s: no live code stream of this instance%s (workhub wt-clean)"
+                        % (label, ", uncommitted changes" if wt["dirty"] else "")))
+            continue
+        if wt["dirty"]:
+            out.append(("INFO", "worktree %s: uncommitted changes" % label))
+        if wt["branch"] and pr_state(wt["path"], wt["branch"]) == "MERGED":
+            out.append(("INFO", "worktree %s: branch %s is merged; branch the next step from fresh main"
+                        % (label, wt["branch"])))
+
+
+def _check_git(inst, cfg, out):
+    if not os.path.isdir(os.path.join(inst, ".git")):
+        out.append(("WARN", "instance is not a git repo"))
+        return
+    dirty = _git(inst, "status", "--porcelain").stdout.strip()
+    if dirty:
+        out.append(("WARN", "instance has uncommitted changes (%d files)" % len(dirty.splitlines())))
+    if not cfg["git"]["remote"]:
+        return
+    if not _git(inst, "remote").stdout.strip():
+        out.append(("INFO", "instance has no git remote: add a private one and push"))
+        return
+    ahead = _git(inst, "rev-list", "--count", "@{u}..HEAD")
+    if ahead.returncode != 0:
+        out.append(("WARN", "instance branch has no upstream: git push -u origin main"))
+    elif ahead.stdout.strip() != "0":
+        out.append(("WARN", "instance has %s unpushed commits" % ahead.stdout.strip()))
+
+
+def _check_daily(inst, out):
+    d = os.path.join(inst, "daily")
+    dates = []
+    for n in os.listdir(d) if os.path.isdir(d) else []:
+        m = re.fullmatch(DATE_RE + r"\.md", n)
+        if m:
+            with open(os.path.join(d, n), encoding="utf-8") as f:
+                if re.search(r"^## Wrap-up", f.read(), re.M):
+                    dates.append(m.group(1))
+    if not dates:
+        out.append(("INFO", "no wrap-up recorded yet (/workhub:wrap-up)"))
+        return
+    days = _days_since(max(dates))
+    if days is not None and days > WRAPUP_DAYS:
+        out.append(("WARN", "last wrap-up %s, %d days ago (/workhub:wrap-up <dates>)" % (max(dates), days)))
+
+
+def _check_improvements(inst, rows, out):
+    for r in rows:
+        if r["state"] == "archived":
+            continue
+        body = read_stream(stream_path(inst, r)).get("sections", {}).get("Improvements", "")
+        old = [m.group(1) for m in re.finditer(r"^- " + DATE_RE + r" \|.*\| *open *$", body, re.M)
+               if (_days_since(m.group(1)) or 0) > IMPROVEMENT_DAYS]
+        if old:
+            out.append(("WARN", "%s: %d improvements open > %d days, oldest %s (/workhub:retro)"
+                        % (r["stream"], len(old), IMPROVEMENT_DAYS, min(old))))
+
+
+def _check_cheatsheet(out):
+    d = os.path.join(PLUGIN_ROOT, "skills")
+    skills = {n for n in os.listdir(d) if os.path.isfile(os.path.join(d, n, "SKILL.md"))} if os.path.isdir(d) else set()
+    listed = {m for _, t in cheatsheet() for m in re.findall(r"/workhub:([\w-]+)", t)}
+    for n in sorted(skills - listed):
+        out.append(("WARN", "skill %s missing from the README cheat sheet" % n))
+    for n in sorted(listed - skills):
+        out.append(("WARN", "cheat sheet lists /workhub:%s, but the plugin has no such skill" % n))
+
+
+def check_instance(inst):
+    """Deterministic health check: [(level, message)], FAIL first."""
+    cfg, raw = load_config(inst)
+    out = [("WARN", "%s: unknown key %s" % (CONFIG_FILE, k)) for k in unknown_keys(raw)]
+    rows = _check_registry(inst, cfg, out)
+    _check_worktrees(cfg, rows, out)
+    _check_git(inst, cfg, out)
+    _check_daily(inst, out)
+    _check_improvements(inst, rows, out)
+    _check_cheatsheet(out)
+    return sorted(out, key=lambda x: LEVELS.index(x[0]))
+
+
+def cmd_check(args):
+    res = check_instance(find_instance())
+    for level, msg in res:
+        print("%s  %s" % (level, msg))
+    counts = {l: sum(1 for x in res if x[0] == l) for l in LEVELS}
+    print("check: %s" % ", ".join("%d %s" % (counts[l], l) for l in LEVELS))
+    return 1 if counts["FAIL"] else 0
+
+
 # ---------- styles (iTerm2) ----------
 
 ITERM_PROFILES = os.path.expanduser("~/Library/Application Support/iTerm2/DynamicProfiles/workhub.json")
@@ -1073,6 +1223,8 @@ def main(argv=None):
     s.set_defaults(func=cmd_start)
     s = sub.add_parser("wt-clean", help="remove clean worktrees whose work is merged")
     s.set_defaults(func=cmd_wt_clean)
+    s = sub.add_parser("check", help="health check of the instance (exit 1 on FAIL)")
+    s.set_defaults(func=cmd_check)
     s = sub.add_parser("styles", help="iTerm2 profiles per initiative (macOS)")
     s.add_argument("--apply", action="store_true", help="write the dynamic profiles file")
     s.set_defaults(func=cmd_styles)
@@ -1081,11 +1233,10 @@ def main(argv=None):
     s.set_defaults(func=cmd_help)
     args = p.parse_args(argv)
     try:
-        args.func(args)
+        return args.func(args) or 0
     except WorkhubError as e:
         print("workhub: %s" % e, file=sys.stderr)
         return 1
-    return 0
 
 
 if __name__ == "__main__":
