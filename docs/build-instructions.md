@@ -26,10 +26,11 @@ This file is the standing instruction set for the session that builds the plugin
 2. **Milestone 1** (skeleton), plus a **minimal scrub check**: a denylist grep (word list in a config file; empty-safe) run as a pre-commit hook, so every later commit is checked. The full scrub/upstream feature stays in milestone 11.
 3. **Milestones 2-12** in order. Milestone 6 creates the home hub (`workhub init ~/hubs/home`) and installs the plugin from the local clone; after it, run the check in `setup-mac.md` section 5.
 
-## Status (milestone 6 done, 2026-12-02)
+## Status (milestone 12 done, 2026-12-02: release 0.1.0)
 
 - Milestones 1-6 done on `main` (bootstrap). Plugin installed from the local clone (`claude plugin marketplace add <clone>`; it is read from the clone, edits apply at next session start or `/reload-plugins`). Home hub: `~/hubs/home` (local git only), `WORKHUB_HOME` and `<clone>/bin` on PATH via `~/.zshrc`.
 - From milestone 7 on, build work is the code stream `wh-core` (initiative `workhub`, model opus) in the home hub. Start it from a terminal tab with `workhub start wh-core`; it works in its worktree (`<paths.worktrees>/workhub/wh-core`), never in the main checkout. Per milestone: branch from fresh `origin/main`, validate + tests + scrub, commit, PR (ask before push), merge, `git -C <clone> pull` so the installed plugin and PATH pick it up. Track progress in the `wh-core` stream file (`/workhub:stream-save`), not here.
+- Milestones 7-12 done through PRs; 0.1.0 released. Further work: issues and process improvements, same per-change flow. Releases: bump `version` in `plugin.json`, PR, then `claude plugin tag` and a GitHub release.
 
 ## After /clear or in a new session
 

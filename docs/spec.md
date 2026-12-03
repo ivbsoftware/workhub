@@ -71,6 +71,7 @@ Layers (what lives where):
 
 ```
 workhub/                         # repo root = marketplace root = plugin root
+├── .github/workflows/ci.yml     # validate --strict, tests (3.9, current), scrub
 ├── .claude-plugin/
 │   ├── plugin.json
 │   └── marketplace.json         # one entry: {"name":"workhub","source":"./"}
@@ -87,7 +88,8 @@ workhub/                         # repo root = marketplace root = plugin root
 │   ├── share-fact/SKILL.md
 │   ├── retro/SKILL.md
 │   ├── doctor/SKILL.md
-│   └── report/SKILL.md
+│   ├── report/SKILL.md
+│   └── upstream/SKILL.md
 ├── modules/
 │   ├── sources/                 # adapter descriptions read by inbox/today
 │   │   ├── slack.md
@@ -120,8 +122,11 @@ workhub/                         # repo root = marketplace root = plugin root
 │   ├── rules.md                 # sessions, who writes what, git, writing
 │   ├── procedures.md            # what to use when
 │   ├── formats.md               # all file formats (section 5)
-│   └── upstream.md
-├── tests/                       # pytest or unittest for CLI + report
+│   ├── upstream.md
+│   ├── setup-mac.md             # iTerm2, status line, reply style
+│   ├── build-instructions.md    # for the session building core
+│   └── spec.md                  # this file
+├── tests/                       # unittest for CLI + report
 ├── README.md                    # install, quickstart, cheat sheet block
 ├── CONTRIBUTING.md
 ├── LICENSE                      # MIT, copyright ivbsoftware
@@ -351,7 +356,7 @@ Context hygiene and model routing (generic guidance in `docs/procedures.md`):
 
 General: Python 3.9+, stdlib only. Resolves instance (section 2). `workhub <sub> ...`. Exit 1 on error with a one-line message. Running-session detection: `ps` processes on a terminal whose command is `claude` (or `node`/`bun` running `claude`), map `-n/--name/-r/--resume <name>` args to tty; unnamed sessions reported with cwd. Commands that change the instance (`new`, `archive`) commit only the files they touched per `git:` config (`auto_commit`; pull --rebase + push only if `remote` and a git remote exists).
 
-- **`init [path] [--name NAME]`**: create an instance from `templates/instance/` (path default cwd; name default `git config user.name`), create the process initiative `workhub` (prefix `wh`, `lead: hub`) and its stream `wh-process` (docs), `git init -b main`, initial commit, print setup hints (export `WORKHUB_HOME`, PATH line, optional pre-commit hook install, push once a private remote exists), offer to install `extras/statusline-command.sh` (interactive only; existing file kept as `.bak`; settings.json not edited). Refuse if `hub.config.md` or any template file exists, or if the path is inside the core clone.
+- **`init [path] [--name NAME]`**: create an instance from `templates/instance/`. Printed paths (PATH line, hook, status line) use the marketplace clone (`<config>/plugins/marketplaces/workhub`) when the CLI runs from a versioned install copy, so they survive updates (path default cwd; name default `git config user.name`), create the process initiative `workhub` (prefix `wh`, `lead: hub`) and its stream `wh-process` (docs), `git init -b main`, initial commit, print setup hints (export `WORKHUB_HOME`, PATH line, optional pre-commit hook install, push once a private remote exists), offer to install `extras/statusline-command.sh` (interactive only; existing file kept as `.bak`; settings.json not edited). Refuse if `hub.config.md` or any template file exists, or if the path is inside the core clone.
 - **`status [stream]`**:
   - No arg: table of non-archived streams grouped by initiative (initiative header shows `what`, and `(lead: hub)` or `(no lead)`); lead first, tree glyphs for members. Columns: STREAM, RUNNING (tty or `-`), MODEL, STATE, AGE (days since `Updated:`, `!` if active and > stale_days), STATUS (first 70 chars). Code streams: second line with worktree branch and PR state (via `gh` if available, else branch only). Footer: "Other running sessions" (named non-stream + unnamed with cwd). Optional usage line if the value module can compute it; never fail status on it.
   - With stream: print the stream file; code stream adds worktree path (exists/not created) and branch/PR. Lead: lead file, then each member's Status, Now/Next, Waiting on, running or not, and how to reach it.

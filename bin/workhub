@@ -1037,7 +1037,7 @@ def _check_scrub_hook(inst, out):
             text = f.read()
     if "scrub" not in text:
         out.append(("INFO", "upstream notes in use, but no scrub pre-commit hook: ln -s %s %s"
-                    % (os.path.join(TEMPLATES, "hooks", "pre-commit"), hook)))
+                    % (os.path.join(stable_root(), "templates", "hooks", "pre-commit"), hook)))
 
 
 def _check_value(inst, cfg, out):
@@ -1273,8 +1273,20 @@ def _git_user_name():
         return ""
 
 
+def stable_root(root=None):
+    """Plugin root for printed paths that must survive updates: the marketplace clone
+    (<config>/plugins/marketplaces/<name>) instead of a versioned copy (<config>/plugins/cache/<name>/<plugin>/<ver>)."""
+    root = root or PLUGIN_ROOT
+    m = re.match(r"^(.*)%splugins%scache%s([^%s]+)%s[^%s]+%s[^%s]+$" % ((re.escape(os.sep),) * 8), root)
+    if m:
+        alt = os.path.join(m.group(1), "plugins", "marketplaces", m.group(2))
+        if os.path.isfile(os.path.join(alt, "bin", "workhub")):
+            return alt
+    return root
+
+
 def _offer_statusline(out):
-    src = os.path.join(PLUGIN_ROOT, "extras", "statusline-command.sh")
+    src = os.path.join(stable_root(), "extras", "statusline-command.sh")
     dst = os.path.expanduser("~/.claude/statusline-command.sh")
     if os.path.exists(dst) and filecmp.cmp(src, dst, shallow=False):
         out.append("status line: already installed")
@@ -1333,9 +1345,10 @@ def cmd_init(args):
            "",
            "Next:",
            "  export WORKHUB_HOME=%s          # add to ~/.zshrc" % inst,
-           '  export PATH="%s:$PATH"   # workhub in plain terminals' % os.path.join(PLUGIN_ROOT, "bin"),
+           '  export PATH="%s:$PATH"   # workhub in plain terminals' % os.path.join(stable_root(), "bin"),
            "  ln -s %s %s   # optional scrub hook" % (
-               os.path.join(TEMPLATES, "hooks", "pre-commit"), os.path.join(inst, ".git", "hooks", "pre-commit")),
+               os.path.join(stable_root(), "templates", "hooks", "pre-commit"),
+               os.path.join(inst, ".git", "hooks", "pre-commit")),
            "  add a private remote, then: git -C %s push -u origin main" % inst]
     _offer_statusline(out)
     print("\n".join(out))

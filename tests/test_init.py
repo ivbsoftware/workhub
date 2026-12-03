@@ -70,5 +70,17 @@ class Init(unittest.TestCase):
         self.assertEqual(self.run_init(os.path.join(wh.PLUGIN_ROOT, "x"), "--name", "A")[0], 1)
 
 
+class StableRoot(unittest.TestCase):
+    def test_cache_maps_to_marketplace(self):
+        with tempfile.TemporaryDirectory() as t:
+            cache = os.path.join(t, "plugins", "cache", "workhub", "workhub", "0.1.0")
+            market = os.path.join(t, "plugins", "marketplaces", "workhub")
+            self.assertEqual(wh.stable_root(cache), cache)
+            os.makedirs(os.path.join(market, "bin"))
+            open(os.path.join(market, "bin", "workhub"), "w").close()
+            self.assertEqual(wh.stable_root(cache), market)
+            self.assertEqual(wh.stable_root("/src/workhub"), "/src/workhub")
+
+
 if __name__ == "__main__":
     unittest.main()
