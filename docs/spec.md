@@ -395,6 +395,8 @@ Source adapters (`modules/sources/<name>.md`): each describes, for the skills to
 - How to query "since T" items addressed to the user, preferring an available MCP server, else a CLI (`gh`), else skip with "not configured".
 - Query templates (generic): GitHub: notifications since T + open review requests + merged PRs by the user in a range + `gh pr view` for tracked PRs. Jira: JQL `(assignee = currentUser() OR reporter = currentUser() OR watcher = currentUser()) AND updated >= "<T>"` + `jql_extra`. Slack: DMs, mentions of `user_id`, threads the user is in, after T; read a thread only when needed; for tracked thread pointers, fetch replies since T (retry with parent if pointer is a reply). Email and calendar: items needing attention since T via whatever MCP is configured.
 - Output contract: list of `{time, source, who, what, link}`; failures reported, never silent.
+- Layout: one file per config key (`jira` → `jira-tracker.md`), self-contained because a subagent reads only its adapter. Sections: Config, Access, Since T (inbox), Tracked pointers (today), plus Merged PRs in a range (GitHub, for wrap-up) and Today (calendar). Adapters are read-only.
+- Running: `/workhub:inbox` owns source resolution, the per-source subagents (smallest model), the one retry and `inbox/state.json`; `/workhub:today` reuses that section and then runs the inbox procedure.
 - Overlays: an instance may add `.claude/skills/<source>-adapter/SKILL.md` and list it under `sources:` with `module: overlay`; inbox/today run it like core adapters.
 
 ## 10. Scrub and upstream

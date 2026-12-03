@@ -22,6 +22,7 @@ sources:                         # enabled source modules + params
   slack: {enabled: false, user_id: "", via: "mcp"}
   email: {enabled: false, via: "mcp"}
   calendar: {enabled: false, via: "mcp"}
+  # instance overlay: <key>: {enabled: true, module: overlay} -> .claude/skills/<key>-adapter/SKILL.md
 worklog:
   file: worklog.md
   effort_unit: "pro-days"        # name of the human-effort estimate column
