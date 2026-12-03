@@ -41,7 +41,10 @@ def transcript(path, cwd, prompts, cost):
             f.write(json.dumps({"type": "user", "timestamp": ts, "message": {
                 "role": "user", "content": [{"type": "tool_result", "content": "x"}]}}) + "\n")
         f.write(json.dumps({"type": "cost-state", "totalCostUSD": cost / 2}) + "\n")
-        f.write(json.dumps({"type": "cost-state", "totalCostUSD": cost}) + "\n")
+        f.write(json.dumps({"type": "cost-state", "totalCostUSD": cost, "modelUsage": {
+            "big": {"costUSD": cost * 0.75, "inputTokens": 10, "cacheReadInputTokens": 80,
+                    "cacheCreationInputTokens": 10},
+            "small": {"costUSD": cost * 0.25, "inputTokens": 50, "cacheReadInputTokens": 0}}}) + "\n")
 
 
 class Parse(unittest.TestCase):
@@ -132,6 +135,8 @@ class Report(unittest.TestCase):
         self.assertIn("| side-project | 75% | 1 |", md)
         self.assertIn("| hub | 25% | 1 |", md)
         self.assertIn("Unmapped (not counted): -elsewhere-x", md)
+        self.assertIn("| big | 75% | 80% |", md)
+        self.assertIn("| small | 25% | 0% |", md)
         self.assertIn("- 2026-11-03 API v1: public API live (M, ~2 pro-days, disc 1) - https://example.org/pr/1", md)
         self.assertNotIn("out of range", md)
         self.assertIn("- small model for routine checks", md)
