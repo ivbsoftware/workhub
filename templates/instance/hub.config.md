@@ -35,6 +35,7 @@ report:
   currency: "USD"
   cost_tiers: []                 # e.g. [{name: "T1", max: 200}, {name: "T2", max: 800}]
   spend_source: manual           # manual snapshots appended to worklog
+  ignore_dirs: []                # transcript dirs never counted or flagged: paths ("~/x") or short names
 styles:                          # optional, iTerm2 only; apply with `workhub styles`
   font: ""                       # empty = inherit from the default iTerm2 profile
   font_size: 0                   # 0 = 12 when font is set

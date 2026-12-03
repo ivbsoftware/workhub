@@ -6,6 +6,8 @@ import base64
 import copy
 import datetime
 import filecmp
+import importlib.machinery
+import importlib.util
 import json
 import os
 import re
@@ -49,6 +51,7 @@ DEFAULTS = {
         "currency": "USD",
         "cost_tiers": [],
         "spend_source": "manual",
+        "ignore_dirs": [],
     },
     "styles": {"font": "", "font_size": 0, "initiatives": {}},
 }
@@ -1013,6 +1016,30 @@ def _check_cheatsheet(out):
         out.append(("WARN", "cheat sheet lists /workhub:%s, but the plugin has no such skill" % n))
 
 
+def value_module():
+    """modules/value/report.py as a module (work-line parsing, transcript dir mapping)."""
+    loader = importlib.machinery.SourceFileLoader("workhub_report",
+                                                  os.path.join(PLUGIN_ROOT, "modules", "value", "report.py"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+def _check_value(inst, cfg, out):
+    vm = value_module()
+    path = os.path.join(inst, cfg["worklog"]["file"])
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8") as f:
+            for n, line in vm.worklog_errors(f.read()):
+                out.append(("FAIL", "%s:%d: line does not parse: %s" % (cfg["worklog"]["file"], n, line[:80])))
+    if cfg["report"]["enabled"]:
+        dirs = vm.unmapped_dirs(inst, cfg)
+        if dirs:
+            out.append(("WARN", "usage: %d Claude project dirs active in 30 days map to no initiative "
+                        "(add to dirs: in initiatives.md): %s" % (len(dirs), ", ".join(dirs))))
+
+
 def check_instance(inst):
     """Deterministic health check: [(level, message)], FAIL first."""
     cfg, raw = load_config(inst)
@@ -1023,6 +1050,7 @@ def check_instance(inst):
     _check_daily(inst, out)
     _check_improvements(inst, rows, out)
     _check_cheatsheet(out)
+    _check_value(inst, cfg, out)
     return sorted(out, key=lambda x: LEVELS.index(x[0]))
 
 

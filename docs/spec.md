@@ -185,6 +185,7 @@ report:
   currency: "USD"
   cost_tiers: []                 # e.g. [{name: "T1", max: 200}, {name: "T2", max: 800}]
   spend_source: manual           # manual snapshots appended to worklog
+  ignore_dirs: []                # transcript dirs never counted or flagged: paths ("~/x") or short names
 styles:                          # optional, iTerm only
   font: ""                       # empty = inherit from the default iTerm2 profile
   font_size: 0                   # 0 = 12 when font is set
@@ -385,8 +386,8 @@ Each `SKILL.md` has frontmatter `name` and `description` (trigger words included
 Value / ROI tracking (`modules/value/`):
 - Input: `worklog.md` work lines + spend snapshots + `initiatives.md`.
 - Per item baseline = effort estimate + disc × `k_days` (discovery = new system, team, tool, codebase the item needed; 1 per new, 0.5 per new part of a known one; 0 for repeats). Reuse of stored knowledge/scripts that saved real time gets its own line (effort = cost without stored knowledge, no disc).
-- Optional hands-on time: derived from the user's prompt timestamps in local Claude Code transcripts (`~/.claude/projects/*/*.jsonl`), parallel sessions merged, gaps capped (default 15 min) + 5 min tail, ÷ 8 h; range shown with 10/30-min caps. Multiplier = baseline ÷ hands-on days. No extra parallelism factor (double-counts).
-- Optional usage stats: per-initiative share of token cost from transcripts, mapped via `dirs` and the registry (worktree dirs map through their stream); unmapped flagged.
+- Optional hands-on time: derived from the user's prompt timestamps in local Claude Code transcripts (`~/.claude/projects/*/*.jsonl`), parallel sessions merged; a gap up to the cap (default 15 min) counts in full, a longer gap and the last prompt count a 5 min tail; ÷ 8 h; range shown with 10/30-min caps. Multiplier = baseline ÷ hands-on days. No extra parallelism factor (double-counts). Only transcript dirs mapped to the instance count (mapping order in `modules/value/method.md`).
+- Optional usage stats: per-initiative share of token cost from transcripts (session cost from `cost-state` records, dated by last activity), mapped via `dirs` and the registry (worktree dirs map through their stream); unmapped flagged by `report.py` and as one `check` WARN (dirs active in 30 days), except unmapped dirs in `report.ignore_dirs` and temporary or app-scratch dirs.
 - Report sections: header (period, readers), totals (items, effort units, discoveries, multiplier, spend, net value if `rate_per_unit` > 0), per initiative (outcome, metrics, items with evidence), cost tier and justification fields from config (`TBD` until filled), optimizations in use, method note.
 - `report.py`: stdlib; exposes the work-line regex so `workhub check` validates lines.
 
