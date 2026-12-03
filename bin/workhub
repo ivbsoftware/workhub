@@ -1026,6 +1026,20 @@ def value_module():
     return mod
 
 
+def _check_scrub_hook(inst, out):
+    """Upstream notes are in use but commits are not scrubbed."""
+    hook = os.path.join(inst, ".git", "hooks", "pre-commit")
+    if not os.path.isdir(os.path.join(inst, "upstream")):
+        return
+    text = ""
+    if os.path.isfile(hook):
+        with open(hook, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    if "scrub" not in text:
+        out.append(("INFO", "upstream notes in use, but no scrub pre-commit hook: ln -s %s %s"
+                    % (os.path.join(TEMPLATES, "hooks", "pre-commit"), hook)))
+
+
 def _check_value(inst, cfg, out):
     vm = value_module()
     path = os.path.join(inst, cfg["worklog"]["file"])
@@ -1051,6 +1065,7 @@ def check_instance(inst):
     _check_improvements(inst, rows, out)
     _check_cheatsheet(out)
     _check_value(inst, cfg, out)
+    _check_scrub_hook(inst, out)
     return sorted(out, key=lambda x: LEVELS.index(x[0]))
 
 
@@ -1061,6 +1076,110 @@ def cmd_check(args):
     counts = {l: sum(1 for x in res if x[0] == l) for l in LEVELS}
     print("check: %s" % ", ".join("%d %s" % (counts[l], l) for l in LEVELS))
     return 1 if counts["FAIL"] else 0
+
+
+# ---------- scrub ----------
+
+SCRUB_FILE = "scrub-words.txt"
+
+
+def scrub_lists():
+    """Denylists: core, the current instance's (if one is found), WORKHUB_SCRUB_LISTS (colon-separated)."""
+    lists = [os.path.join(PLUGIN_ROOT, SCRUB_FILE)]
+    try:
+        lists.append(os.path.join(find_instance(), SCRUB_FILE))
+    except WorkhubError:
+        pass
+    lists += [p for p in os.environ.get("WORKHUB_SCRUB_LISTS", "").split(":") if p]
+    out = []
+    for p in (os.path.abspath(os.path.expanduser(p)) for p in lists):
+        if p not in out:
+            out.append(p)
+    return out
+
+
+def load_patterns(lists):
+    """Return ([(term, regex)], notes); one term or regex per line, '#' comments, case-insensitive."""
+    pats, notes = [], []
+    for path in lists:
+        if not os.path.isfile(path):
+            notes.append("scrub: list not found, skipped: %s" % path)
+            continue
+        with open(path, encoding="utf-8") as f:
+            for n, line in enumerate(f, 1):
+                term = line.strip()
+                if not term or term.startswith("#"):
+                    continue
+                try:
+                    pats.append((term, re.compile(term, re.I)))
+                except re.error as e:
+                    raise WorkhubError("%s:%d: bad pattern %r: %s" % (path, n, term, e))
+    return pats, notes
+
+
+def scrub_text(name, text, pats):
+    """file:line:match for every denylist match in text."""
+    hits = []
+    for n, line in enumerate(text.splitlines(), 1):
+        for _, rx in pats:
+            hits += ["%s:%d:%s" % (name, n, m.group(0)) for m in rx.finditer(line) if m.group(0)]
+    return hits
+
+
+def _decode(data):
+    """Text of a file's bytes, or None for binary content."""
+    return None if b"\0" in data[:8192] else data.decode("utf-8", errors="replace")
+
+
+def _scrub_files(paths):
+    """(name, text) for files under paths; skips .git, binaries and the denylists themselves."""
+    for p in paths:
+        files = [p]
+        if os.path.isdir(p):
+            files = []
+            for d, dirs, names in os.walk(p):
+                dirs[:] = sorted(x for x in dirs if x != ".git")
+                files += [os.path.join(d, n) for n in sorted(names)]
+        for f in files:
+            if os.path.basename(f) == SCRUB_FILE:
+                continue
+            with open(f, "rb") as fh:
+                text = _decode(fh.read())
+            if text is not None:
+                yield os.path.relpath(f), text
+
+
+def _scrub_staged():
+    """(name, staged text) for files added, copied, modified or renamed in the index of the cwd repo."""
+    r = subprocess.run(["git", "diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR"], capture_output=True)
+    if r.returncode != 0:
+        raise WorkhubError("scrub --staged: not in a git repo")
+    for name in (n for n in r.stdout.decode().split("\0") if n):
+        if os.path.basename(name) == SCRUB_FILE:
+            continue
+        text = _decode(subprocess.run(["git", "show", ":" + name], capture_output=True).stdout)
+        if text is not None:
+            yield name, text
+
+
+def cmd_scrub(args):
+    if not args.staged and not args.paths:
+        raise WorkhubError("scrub: give paths, or --staged for the git index")
+    lists = scrub_lists()
+    pats, notes = load_patterns(lists)
+    for n in notes:
+        print(n, file=sys.stderr)
+    hits = []
+    for name, text in (_scrub_staged() if args.staged else _scrub_files(args.paths)):
+        hits += scrub_text(name, text, pats)
+    if hits:
+        print("\n".join(hits))
+        print("scrub: %d denylisted matches (file:line:match)%s" % (
+            len(hits), "; commit blocked" if args.staged else ""), file=sys.stderr)
+        return 1
+    if not args.staged:
+        print("scrub: clean (%d patterns from %d lists)" % (len(pats), len(lists) - len(notes)))
+    return 0
 
 
 # ---------- styles (iTerm2) ----------
@@ -1215,7 +1334,7 @@ def cmd_init(args):
            "Next:",
            "  export WORKHUB_HOME=%s          # add to ~/.zshrc" % inst,
            '  export PATH="%s:$PATH"   # workhub in plain terminals' % os.path.join(PLUGIN_ROOT, "bin"),
-           "  cp %s %s   # optional scrub hook" % (
+           "  ln -s %s %s   # optional scrub hook" % (
                os.path.join(TEMPLATES, "hooks", "pre-commit"), os.path.join(inst, ".git", "hooks", "pre-commit")),
            "  add a private remote, then: git -C %s push -u origin main" % inst]
     _offer_statusline(out)
@@ -1253,6 +1372,10 @@ def main(argv=None):
     s.set_defaults(func=cmd_wt_clean)
     s = sub.add_parser("check", help="health check of the instance (exit 1 on FAIL)")
     s.set_defaults(func=cmd_check)
+    s = sub.add_parser("scrub", help="check files or the staged diff against the denylists (exit 1 on hits)")
+    s.add_argument("paths", nargs="*")
+    s.add_argument("--staged", action="store_true", help="check staged files of the git repo in cwd")
+    s.set_defaults(func=cmd_scrub)
     s = sub.add_parser("styles", help="iTerm2 profiles per initiative (macOS)")
     s.add_argument("--apply", action="store_true", help="write the dynamic profiles file")
     s.set_defaults(func=cmd_styles)

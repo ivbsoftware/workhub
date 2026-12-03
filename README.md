@@ -33,6 +33,7 @@ Inside a session, `! workhub help` prints the commands for the role you are in. 
 - [terminal] `workhub wt-clean` - remove merged, clean worktrees
 - [terminal] `workhub styles` - build iTerm2 profiles per initiative
 - [terminal] `workhub check` - health check of the instance
+- [terminal] `workhub scrub <paths>` - check text against the denylists (`--staged` for commits)
 - [hub] `/workhub:today` - morning plan (`quick` skips sources)
 - [hub] `/workhub:inbox` - sweep sources, sort new items into streams
 - [hub] `/workhub:wrap-up` - end of day: log deliveries to the work log
@@ -41,6 +42,7 @@ Inside a session, `! workhub help` prints the commands for the role you are in. 
 - [hub] `/workhub:retro` - periodic process review
 - [hub] `/workhub:doctor` - audit instance against reality
 - [hub] `/workhub:report` - monthly value report
+- [hub] `/workhub:upstream` - draft a scrubbed note proposing a change to core
 - [lead] `/workhub:stream-new` - create a stream in own initiative
 - [lead] `/workhub:stream-status` - cross-stream status of the initiative
 - [lead] `/workhub:stream-save` - save the lead file
